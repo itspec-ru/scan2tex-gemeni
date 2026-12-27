@@ -15,3 +15,9 @@ java -jar "$JAR" ocr --work-dir work/pages -p 1-10
 java -jar "$JAR" patch -w work/pages -p 1-10
 
 java -jar "$JAR" build-tex -w work/pages -p 1-10
+
+# Максимально близко к скану (по умолчанию)
+#java -jar target/scan2tex-0.1.0-SNAPSHOT.jar build-tex -w work/pages --layout-mode layout --compile
+
+# Аккуратная современная книга
+#java -jar target/scan2tex-0.1.0-SNAPSHOT.jar build-tex -w work/pages --layout-mode book --compile

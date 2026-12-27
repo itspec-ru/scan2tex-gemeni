@@ -5,7 +5,8 @@ import org.scan2tex.config.ConfigLoader;
 import org.scan2tex.config.LayoutProfile;
 import org.scan2tex.core.pagexml.PageDocument;
 import org.scan2tex.core.pagexml.PageXmlMapper;
-import org.scan2tex.tex.LuaLaTeXGenerator;
+import org.scan2tex.core.tex.LayoutMode;
+import org.scan2tex.core.tex.LuaLaTeXGenerator;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
@@ -33,6 +34,13 @@ public class BuildTexCommand implements Callable<Integer> {
     @Option(names = {"--profiles-dir"}, defaultValue = "profiles", description = "Директория с профилями вёрстки")
     private Path profilesDir;
 
+    @Option(
+            names = {"--layout-mode", "--mode"},
+            defaultValue = "LAYOUT",
+            description = "Режим вёрстки: LAYOUT (близко к скану, по умолчанию) или BOOK (современная книга)"
+    )
+    private String layoutModeRaw;
+
     @Option(names = {"--compile"}, defaultValue = "false", description = "Запустить lualatex после генерации")
     private boolean compile;
 
@@ -41,6 +49,8 @@ public class BuildTexCommand implements Callable<Integer> {
 
     @Override
     public Integer call() throws Exception {
+        LayoutMode layoutMode = LayoutMode.fromCli(layoutModeRaw);
+
         Path patchedDir = workDir.resolve("03_pagexml_patched");
         Path rawDir = workDir.resolve("02_pagexml_raw");
         Path xmlDir = Files.isDirectory(patchedDir) ? patchedDir : rawDir;
@@ -82,9 +92,11 @@ public class BuildTexCommand implements Callable<Integer> {
         Path texProjectDir = workDir.resolve("04_tex_project");
 
         LuaLaTeXGenerator generator = new LuaLaTeXGenerator();
-        LuaLaTeXGenerator.BuildResult res = generator.generate(cfg, profile, entries, assetsSource, texProjectDir);
-        System.out.printf("Сгенерировано страниц TeX: %d | скопировано ассетов: %d | %s%n",
-                res.pagesGenerated(), res.assetsCopied(), res.mainTexPath());
+        LuaLaTeXGenerator.BuildResult res = generator.generate(
+                cfg, profile, entries, assetsSource, texProjectDir, layoutMode
+        );
+        System.out.printf("Режим: %s | Сгенерировано страниц TeX: %d | скопировано ассетов: %d | %s%n",
+                layoutMode, res.pagesGenerated(), res.assetsCopied(), res.mainTexPath());
 
         if (compile) {
             Process proc = new ProcessBuilder(
