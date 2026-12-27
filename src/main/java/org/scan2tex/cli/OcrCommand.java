@@ -1,9 +1,9 @@
 package org.scan2tex.cli;
 
-import net.sourceforge.tess4j.ITessAPI;
 import org.scan2tex.config.BookConfig;
 import org.scan2tex.config.ConfigLoader;
-import org.scan2tex.ocr.TesseractOcrEngine;
+import org.scan2tex.config.LayoutProfile;
+import org.scan2tex.core.ocr.TesseractOcrEngine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
@@ -16,123 +16,128 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-@Command(
-        name = "ocr",
-        description = "OCR через Tess4J по выпрямленным страницам и экспорт в PRImA PAGE XML (02_pagexml_raw)"
-)
+@Command(name = "ocr", description = "Распознаёт выпрямленные страницы через Tesseract и пишет PAGE XML в 02_pagexml_raw")
 public class OcrCommand implements Callable<Integer> {
 
-    private static final Pattern PAGE_FILE_PATTERN = Pattern.compile("page_(\\d{4})_clean\\.png");
+    private static final Pattern PAGE_PATTERN = Pattern.compile("page_(\\d{4})(?:_clean)?\\.png");
 
     @Option(names = {"-w", "--work-dir"}, description = "Корневая рабочая директория книги")
     private Path workDir;
 
-    @Option(names = {"-i", "--input"}, description = "Папка с выпрямленными page_XXXX_clean.png")
+    @Option(names = {"-i", "--input"}, description = "Папка со страницами (по умолчанию 01_straightened, иначе 01_preprocessed)")
     private Path inputDir;
 
-    @Option(names = {"-m", "--meta"}, description = "Папка предобработки с page_XXXX_meta.json и page_XXXX_img_YY.png")
-    private Path metaDir;
-
-    @Option(names = {"-o", "--output"}, description = "Папка для сырых PRImA PAGE XML")
+    @Option(names = {"-o", "--output"}, description = "Папка для PAGE XML (по умолчанию 02_pagexml_raw)")
     private Path outputDir;
 
-    @Option(names = {"-l", "--lang"}, description = "Язык OCR (по умолчанию из book-config.json или rus)")
-    private String language;
+    @Option(names = {"--meta-dir"}, description = "Папка с page_XXXX_meta.json (по умолчанию 01_preprocessed)")
+    private Path metaDir;
 
-    @Option(names = {"--tessdata"}, description = "Путь к директории tessdata (автоопределение если не задано)")
-    private Path tessdataDir;
+    @Option(names = {"--tessdata"}, description = "Папка tessdata (иначе TESSDATA_PREFIX или системные пути)")
+    private Path tessdata;
 
-    @Option(names = {"--dpi"}, description = "DPI входных сканов (по умолчанию из book-config.json или 300)")
-    private Integer dpi;
+    @Option(names = {"--lang"}, description = "Языки OCR (по умолчанию из book-config.json)")
+    private String lang;
 
-    @Option(names = {"--psm"}, defaultValue = "" + ITessAPI.TessPageSegMode.PSM_AUTO,
-            description = "Режим сегментации Tesseract PSM (по умолчанию: ${DEFAULT-VALUE})")
+    @Option(names = {"--psm"}, defaultValue = "3", description = "Tesseract PageSegMode (3 = auto)")
     private int psm;
+
+    @Option(names = {"--dpi"}, description = "DPI (по умолчанию из book-config.json / профиля)")
+    private Integer dpi;
 
     @Mixin
     private PageRangeOption pageRange;
 
     @Override
     public Integer call() throws Exception {
-        Path resolvedInput = inputDir;
-        Path resolvedMeta = metaDir;
-        Path resolvedOutput = outputDir;
-        String resolvedLang = language;
-        int resolvedDpi = dpi != null ? dpi : 300;
+        Path in = inputDir;
+        Path out = outputDir;
+        Path meta = metaDir;
+        BookConfig cfg = null;
+        LayoutProfile profile = null;
 
         if (workDir != null) {
-            if (resolvedInput == null) {
-                resolvedInput = workDir.resolve("01_straightened");
-            }
-            if (resolvedMeta == null) {
-                resolvedMeta = workDir.resolve("01_preprocessed");
-            }
-            if (resolvedOutput == null) {
-                resolvedOutput = workDir.resolve("02_pagexml_raw");
-            }
-            Path configPath = workDir.resolve("book-config.json");
-            if (Files.exists(configPath)) {
-                BookConfig config = ConfigLoader.loadBookConfig(configPath);
-                if (resolvedLang == null && config.ocrLanguages() != null && !config.ocrLanguages().isBlank()) {
-                    resolvedLang = config.ocrLanguages();
-                }
-                if (dpi == null && config.targetDpi() > 0) {
-                    resolvedDpi = config.targetDpi();
+            Path cfgPath = workDir.resolve("book-config.json");
+            if (Files.exists(cfgPath)) {
+                cfg = ConfigLoader.loadBookConfig(cfgPath);
+                try {
+                    LayoutProfile base = ConfigLoader.loadProfile(Path.of("profiles"), cfg.profileId());
+                    profile = ConfigLoader.resolveEffectiveProfile(base, cfg);
+                } catch (Exception ignored) {
+                    // профиль может отсутствовать — не блокируем OCR
                 }
             }
-        } else {
-            if (resolvedInput == null) {
-                System.err.println("Ошибка: укажите --work-dir или --input.");
-                return 1;
+            if (in == null) {
+                Path straight = workDir.resolve("01_straightened");
+                in = Files.isDirectory(straight) ? straight : workDir.resolve("01_preprocessed");
             }
-            if (resolvedMeta == null) {
-                resolvedMeta = resolvedInput;
+            if (out == null) {
+                out = workDir.resolve("02_pagexml_raw");
             }
-            if (resolvedOutput == null) {
-                resolvedOutput = Path.of("work", "02_pagexml_raw");
+            if (meta == null) {
+                meta = workDir.resolve("01_preprocessed");
             }
         }
 
-        if (resolvedLang == null || resolvedLang.isBlank()) {
-            resolvedLang = "rus";
-        }
-
-        if (!Files.isDirectory(resolvedInput)) {
-            System.err.println("Ошибка: папка со страницами не найдена: " + resolvedInput);
+        if (in == null) {
+            System.err.println("Ошибка: укажите --work-dir или --input.");
             return 1;
         }
+        if (out == null) {
+            out = Path.of("work", "02_pagexml_raw");
+        }
+        if (!Files.isDirectory(in)) {
+            System.err.println("Ошибка: папка не найдена: " + in);
+            return 1;
+        }
+        Files.createDirectories(out);
 
         int maxPage = 0;
-        try (Stream<Path> files = Files.list(resolvedInput)) {
+        try (Stream<Path> files = Files.list(in)) {
             for (Path p : (Iterable<Path>) files::iterator) {
-                Matcher m = PAGE_FILE_PATTERN.matcher(p.getFileName().toString());
+                Matcher m = PAGE_PATTERN.matcher(p.getFileName().toString());
                 if (m.matches()) {
                     maxPage = Math.max(maxPage, Integer.parseInt(m.group(1)));
                 }
             }
         }
         if (maxPage == 0) {
-            System.err.println("Ошибка: в папке " + resolvedInput + " не найдено файлов page_XXXX_clean.png");
+            System.err.println("Ошибка: в " + in + " не найдено page_XXXX[_clean].png");
             return 1;
         }
 
-        List<Integer> pages = pageRange.resolvePages(maxPage);
-        Files.createDirectories(resolvedOutput);
+        String language = lang != null ? lang
+                : (cfg != null && cfg.ocrLanguages() != null && !cfg.ocrLanguages().isBlank()
+                        ? cfg.ocrLanguages() : "rus");
+        int useDpi = dpi != null ? dpi
+                : (cfg != null && cfg.targetDpi() > 0 ? cfg.targetDpi()
+                : (profile != null && profile.dpiReference() > 0 ? profile.dpiReference() : 300));
 
-        try (TesseractOcrEngine engine = new TesseractOcrEngine(tessdataDir, resolvedLang, resolvedDpi, psm)) {
-            for (int pageNum : pages) {
-                Path pageFile = resolvedInput.resolve(String.format("page_%04d_clean.png", pageNum));
-                if (!Files.exists(pageFile)) {
-                    System.err.println("Файл не найден: " + pageFile);
+        List<Integer> pages = pageRange.resolvePages(maxPage);
+        try (TesseractOcrEngine engine = new TesseractOcrEngine(tessdata, language, useDpi, psm)) {
+            System.out.printf("Tesseract: datapath=%s | lang=%s | dpi=%d | psm=%d%n",
+                    engine.getTessdataDir(), engine.getLanguage(), engine.getDpi(), psm);
+            for (int p : pages) {
+                Path img = resolveImage(in, p);
+                if (img == null) {
+                    System.err.println("Стр. " + p + ": изображение не найдено, пропуск");
                     continue;
                 }
-                Path xmlOut = resolvedOutput.resolve(String.format("page_%04d.xml", pageNum));
-                var res = engine.recognizePage(pageNum, pageFile, resolvedMeta, xmlOut);
-                System.out.printf("Стр. %04d -> img: %d | text: %d | строк: %2d | слов: %3d | глифов: %4d | conf: %.1f%%%n",
-                        res.pageNum(), res.imageRegions(), res.textRegions(),
-                        res.lines(), res.words(), res.glyphs(), res.avgConfidence());
+                Path xml = out.resolve(String.format("page_%04d.xml", p));
+                TesseractOcrEngine.OcrResult r = engine.recognizePage(p, img, meta, xml);
+                System.out.printf(
+                        "Стр. %04d -> img=%d text=%d | строк: %d | слов: %d | глифов: %d | conf: %.1f%%%n",
+                        r.pageNum(), r.imageRegions(), r.textRegions(),
+                        r.lines(), r.words(), r.glyphs(), r.avgConfidence());
             }
         }
         return 0;
+    }
+
+    private Path resolveImage(Path in, int page) {
+        Path clean = in.resolve(String.format("page_%04d_clean.png", page));
+        if (Files.isRegularFile(clean)) return clean;
+        Path plain = in.resolve(String.format("page_%04d.png", page));
+        return Files.isRegularFile(plain) ? plain : null;
     }
 }

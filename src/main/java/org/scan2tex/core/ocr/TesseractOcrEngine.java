@@ -1,4 +1,4 @@
-package org.scan2tex.ocr;
+package org.scan2tex.core.ocr;
 
 import com.sun.jna.Pointer;
 import net.sourceforge.tess4j.ITessAPI;
@@ -24,9 +24,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Runs Tesseract 5 (via Tess4J/TessAPI) on preprocessed/straightened pages,
- * extracts the full TextRegion -> TextLine -> Word -> Glyph hierarchy with baselines,
- * merges ImageRegion metadata from preprocessing, and writes PRImA PAGE XML.
+ * Tesseract 5 via Tess4J/TessAPI: извлекает иерархию
+ * TextRegion -> TextLine -> Word -> Glyph с базовыми линиями,
+ * объединяет ImageRegion из метаданных предобработки и пишет PRImA PAGE XML.
  */
 public class TesseractOcrEngine implements AutoCloseable {
 
@@ -86,29 +86,17 @@ public class TesseractOcrEngine implements AutoCloseable {
         String envPrefix = System.getenv("TESSDATA_PREFIX");
         if (envPrefix != null && !envPrefix.isBlank()) {
             Path envPath = Path.of(envPrefix);
-            if (Files.isDirectory(envPath)) {
-                return envPath;
-            }
+            if (Files.isDirectory(envPath)) return envPath;
         }
         for (Path candidate : DEFAULT_TESSDATA_CANDIDATES) {
-            if (Files.isDirectory(candidate)) {
-                return candidate;
-            }
+            if (Files.isDirectory(candidate)) return candidate;
         }
         throw new IOException("Не найдена директория tessdata (укажите --tessdata или TESSDATA_PREFIX)");
     }
 
-    public Path getTessdataDir() {
-        return tessdataDir;
-    }
-
-    public String getLanguage() {
-        return language;
-    }
-
-    public int getDpi() {
-        return dpi;
-    }
+    public Path getTessdataDir() { return tessdataDir; }
+    public String getLanguage() { return language; }
+    public int getDpi() { return dpi; }
 
     public OcrResult recognizePage(int pageNum, Path imagePng, Path metaDir, Path outputXmlPath) throws IOException {
         if (handle == null) {
@@ -176,19 +164,15 @@ public class TesseractOcrEngine implements AutoCloseable {
     }
 
     private PageMetadata loadMetadataIfExists(int pageNum, Path metaDir) throws IOException {
-        if (metaDir == null || !Files.isDirectory(metaDir)) {
-            return null;
-        }
+        if (metaDir == null || !Files.isDirectory(metaDir)) return null;
         Path metaPath = metaDir.resolve(String.format("page_%04d_meta.json", pageNum));
-        if (!Files.exists(metaPath)) {
-            return null;
-        }
+        if (!Files.exists(metaPath)) return null;
         return PageMetadata.read(metaPath);
     }
 
     private int attachImageRegions(PageDocument doc, int pageNum, PageMetadata meta, Path metaDir) throws IOException {
         int idx = 1;
-        if (meta != null && meta.imageRegions() != null) {
+        if (meta != null && meta.imageRegions() != null && !meta.imageRegions().isEmpty()) {
             for (PageMetadata.ImageBox box : meta.imageRegions()) {
                 PageDocument.Region region = new PageDocument.Region();
                 region.setId(String.format("img_%02d", idx++));
@@ -202,9 +186,7 @@ public class TesseractOcrEngine implements AutoCloseable {
             return idx - 1;
         }
 
-        if (metaDir == null || !Files.isDirectory(metaDir)) {
-            return 0;
-        }
+        if (metaDir == null || !Files.isDirectory(metaDir)) return 0;
         Pattern imgPattern = Pattern.compile(String.format("page_%04d_img_\\d{2}\\.png", pageNum));
         List<Path> crops;
         try (Stream<Path> files = Files.list(metaDir)) {
@@ -230,9 +212,7 @@ public class TesseractOcrEngine implements AutoCloseable {
     private List<PageDocument.Region> extractHierarchy() {
         List<PageDocument.Region> rawRegions = new ArrayList<>();
         ITessAPI.TessResultIterator ri = api.TessBaseAPIGetIterator(handle);
-        if (ri == null) {
-            return rawRegions;
-        }
+        if (ri == null) return rawRegions;
 
         IntBuffer x1 = IntBuffer.allocate(1);
         IntBuffer y1 = IntBuffer.allocate(1);
@@ -241,9 +221,7 @@ public class TesseractOcrEngine implements AutoCloseable {
 
         try {
             ITessAPI.TessPageIterator pi = api.TessResultIteratorGetPageIterator(ri);
-            if (pi == null) {
-                return rawRegions;
-            }
+            if (pi == null) return rawRegions;
             api.TessPageIteratorBegin(pi);
 
             PageDocument.Region currentRegion = null;
@@ -309,11 +287,10 @@ public class TesseractOcrEngine implements AutoCloseable {
             region.getTextLines().removeIf(line -> {
                 line.getWords().removeIf(w ->
                         (w.getTextEquiv() == null || w.getTextEquiv().isBlank()) && w.getGlyphs().isEmpty());
-                return line.getWords().isEmpty() && (line.getTextEquiv() == null || line.getTextEquiv().isBlank());
+                return line.getWords().isEmpty()
+                        && (line.getTextEquiv() == null || line.getTextEquiv().isBlank());
             });
-            if (region.getTextLines().isEmpty()) {
-                continue;
-            }
+            if (region.getTextLines().isEmpty()) continue;
             String rId = String.format("r_%02d", rIdx++);
             region.setId(rId);
             int lIdx = 1;
@@ -337,10 +314,7 @@ public class TesseractOcrEngine implements AutoCloseable {
 
     private PageDocument.Coords readCoords(ITessAPI.TessPageIterator pi, int level,
                                            IntBuffer x1, IntBuffer y1, IntBuffer x2, IntBuffer y2) {
-        x1.clear();
-        y1.clear();
-        x2.clear();
-        y2.clear();
+        x1.clear(); y1.clear(); x2.clear(); y2.clear();
         if (api.TessPageIteratorBoundingBox(pi, level, x1, y1, x2, y2) == 0) {
             return new PageDocument.Coords();
         }
@@ -353,23 +327,21 @@ public class TesseractOcrEngine implements AutoCloseable {
 
     private PageDocument.Coords readBaseline(ITessAPI.TessPageIterator pi,
                                              IntBuffer x1, IntBuffer y1, IntBuffer x2, IntBuffer y2) {
-        x1.clear();
-        y1.clear();
-        x2.clear();
-        y2.clear();
+        x1.clear(); y1.clear(); x2.clear(); y2.clear();
         PageDocument.Coords baseline = new PageDocument.Coords();
         if (api.TessPageIteratorBaseline(pi, ITessAPI.TessPageIteratorLevel.RIL_TEXTLINE, x1, y1, x2, y2) != 0) {
-            baseline.getPoints().add(new PageDocument.Point(x1.get(0), y1.get(0)));
-            baseline.getPoints().add(new PageDocument.Point(x2.get(0), y2.get(0)));
+            int bx1 = x1.get(0), by1 = y1.get(0), bx2 = x2.get(0), by2 = y2.get(0);
+            if (bx2 > bx1 || by2 > by1) {
+                baseline.getPoints().add(new PageDocument.Point(bx1, by1));
+                baseline.getPoints().add(new PageDocument.Point(bx2, by2));
+            }
         }
         return baseline;
     }
 
     private String readText(ITessAPI.TessResultIterator ri, int level) {
         Pointer ptr = api.TessResultIteratorGetUTF8Text(ri, level);
-        if (ptr == null) {
-            return null;
-        }
+        if (ptr == null) return null;
         try {
             return ptr.getString(0, "UTF-8");
         } finally {
@@ -378,9 +350,7 @@ public class TesseractOcrEngine implements AutoCloseable {
     }
 
     private static String cleanText(String raw) {
-        if (raw == null) {
-            return null;
-        }
+        if (raw == null) return null;
         String normalized = raw.replace("\r\n", "\n").stripTrailing();
         return normalized.isEmpty() ? null : normalized;
     }
@@ -401,8 +371,7 @@ public class TesseractOcrEngine implements AutoCloseable {
                 && img.getRaster().getDataBuffer() instanceof DataBufferByte db) {
             byte[] data = db.getData();
             int scanlineStride = img.getRaster().getSampleModel() instanceof ComponentSampleModel csm
-                    ? csm.getScanlineStride()
-                    : w;
+                    ? csm.getScanlineStride() : w;
             if (scanlineStride == w && data.length >= w * h) {
                 buf.put(data, 0, w * h);
                 buf.flip();
@@ -411,9 +380,7 @@ public class TesseractOcrEngine implements AutoCloseable {
             int[] row = new int[w];
             for (int y = 0; y < h; y++) {
                 img.getRaster().getPixels(0, y, w, 1, row);
-                for (int x = 0; x < w; x++) {
-                    buf.put((byte) (row[x] & 0xFF));
-                }
+                for (int x = 0; x < w; x++) buf.put((byte) (row[x] & 0xFF));
             }
             buf.flip();
             return buf;
@@ -442,9 +409,7 @@ public class TesseractOcrEngine implements AutoCloseable {
             int val = grayBuf.get(i) & 0xFF;
             if (val < INK_GRAY_THRESHOLD) {
                 count++;
-                if (count >= MIN_INK_PIXELS) {
-                    return count;
-                }
+                if (count >= MIN_INK_PIXELS) return count;
             }
         }
         return count;

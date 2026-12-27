@@ -18,17 +18,14 @@ import java.util.Locale;
 
 public final class LuaLaTeXGenerator {
 
-    public record BuildResult(int pagesGenerated, int assetsCopied, Path mainTexPath) {}
+    public record BuildResult(
+            int pagesGenerated,
+            int assetsCopied,
+            Path mainTexPath,
+            List<String> warnings
+    ) {}
 
-    public BuildResult generate(
-            BookConfig config,
-            LayoutProfile profile,
-            List<PageEntry> pages,
-            Path assetsSourceDir,
-            Path texProjectDir
-    ) throws IOException {
-        return generate(config, profile, pages, assetsSourceDir, texProjectDir, LayoutMode.LAYOUT);
-    }
+    public record PageEntry(int pageNum, PageDocument doc) {}
 
     public BuildResult generate(
             BookConfig config,
@@ -44,57 +41,49 @@ public final class LuaLaTeXGenerator {
         Files.createDirectories(pagesDir);
         Files.createDirectories(assetsDir);
 
+        List<String> warnings = new ArrayList<>();
         int assetsCopied = 0;
-        List<Integer> generatedNumbers = new ArrayList<>();
+        List<Integer> generated = new ArrayList<>();
 
         for (PageEntry entry : pages) {
-            int copied = copyPageAssets(entry.doc(), assetsSourceDir, assetsDir);
-            assetsCopied += copied;
-
-            String pageTex = (mode == LayoutMode.LAYOUT)
-                    ? renderLayoutPageTex(entry.doc(), profile, assetsDir)
-                    : renderBookPageTex(entry.doc(), profile, assetsDir);
-
-            Path pageFile = pagesDir.resolve(String.format(Locale.ROOT, "page_%04d.tex", entry.pageNum()));
-            Files.writeString(pageFile, pageTex, StandardCharsets.UTF_8);
-            generatedNumbers.add(entry.pageNum());
+            assetsCopied += copyPageAssets(entry.doc(), assetsSourceDir, assetsDir);
+            String tex = (mode == LayoutMode.LAYOUT)
+                    ? renderLayoutPage(entry, profile, assetsDir, warnings)
+                    : renderBookPage(entry, profile, assetsDir, warnings);
+            Path out = pagesDir.resolve(String.format(Locale.ROOT, "page_%04d.tex", entry.pageNum()));
+            Files.writeString(out, tex, StandardCharsets.UTF_8);
+            generated.add(entry.pageNum());
         }
 
-        String mainTex = renderMainTex(config, profile, generatedNumbers, mode);
-        Path mainTexPath = texProjectDir.resolve("main.tex");
-        Files.writeString(mainTexPath, mainTex, StandardCharsets.UTF_8);
+        String main = renderMainTex(config, profile, generated, mode);
+        Path mainPath = texProjectDir.resolve("main.tex");
+        Files.writeString(mainPath, main, StandardCharsets.UTF_8);
 
-        return new BuildResult(generatedNumbers.size(), assetsCopied, mainTexPath);
+        return new BuildResult(generated.size(), assetsCopied, mainPath, warnings);
     }
 
+    // ------------------------------------------------------------------ assets
+
     private int copyPageAssets(PageDocument doc, Path assetsSourceDir, Path assetsDir) throws IOException {
-        if (assetsSourceDir == null || !Files.isDirectory(assetsSourceDir)) {
-            return 0;
-        }
+        if (assetsSourceDir == null || !Files.isDirectory(assetsSourceDir)) return 0;
         int copied = 0;
         for (PageDocument.Region region : doc.getRegions()) {
-            if (region.getRegionType() != PageRegionType.IMAGE) {
-                continue;
-            }
-            String fileName = sanitizeAssetFileName(extractImageFile(region.getCustomAttributes()));
-            if (fileName == null || fileName.isBlank()) {
-                continue;
-            }
-            Path src = assetsSourceDir.resolve(fileName);
+            if (region.getRegionType() != PageRegionType.IMAGE) continue;
+            String file = sanitizeAssetFileName(extractImageFile(region.getCustomAttributes()));
+            if (file == null) continue;
+            Path src = assetsSourceDir.resolve(file);
             if (Files.isRegularFile(src)) {
-                Path dst = assetsDir.resolve(fileName);
-                Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(src, assetsDir.resolve(file), StandardCopyOption.REPLACE_EXISTING);
                 copied++;
             }
         }
         return copied;
     }
 
-    /**
-     * Координатная вёрстка максимально близко к скану: блоки позиционируются в мм
-     * относительно страницы с помощью отдельных узлов tikzpicture.
-     */
-    private String renderLayoutPageTex(PageDocument doc, LayoutProfile profile, Path assetsDir) {
+    // ------------------------------------------------------------------ LAYOUT
+
+    private String renderLayoutPage(PageEntry entry, LayoutProfile profile, Path assetsDir, List<String> warnings) {
+        PageDocument doc = entry.doc();
         LayoutProfile.PageGeometry geom = profile != null ? profile.pageGeometry() : null;
         double trimW = geom != null ? geom.trimWidthMm() : 145.0;
         double trimH = geom != null ? geom.trimHeightMm() : 215.0;
@@ -105,159 +94,186 @@ public final class LuaLaTeXGenerator {
         double scaleY = trimH / imgH;
 
         StringBuilder sb = new StringBuilder();
-        sb.append("% Auto-generated by scan2tex (mode=LAYOUT)\n");
-        sb.append("\\clearpage\n");
-        sb.append("\\thispagestyle{empty}\n");
-        sb.append("\\noindent\\begin{tikzpicture}[remember picture,overlay]\n");
+        sb.append("% page_").append(String.format("%04d", entry.pageNum())).append(".tex (LAYOUT)\n");
+        sb.append("\\thispagestyle{empty}%\n");
+        sb.append("\\AddToShipoutPictureBG*{%\n");
+        sb.append("  \\begin{tikzpicture}[remember picture,overlay]\n");
 
-        List<PageDocument.Region> regions = new ArrayList<>(doc.getRegions());
-        regions.sort(Comparator.comparingInt((PageDocument.Region r) -> r.getCoords().toBoundingBox().y)
-                .thenComparingInt(r -> r.getCoords().toBoundingBox().x));
-
-        for (PageDocument.Region region : regions) {
+        for (PageDocument.Region region : sortedRegions(doc)) {
             Rectangle box = region.getCoords().toBoundingBox();
+            if (box.width <= 0 || box.height <= 0) continue;
+
             double xMm = box.x * scaleX;
             double yMm = box.y * scaleY;
-            double wMm = Math.max(10.0, box.width * scaleX);
-            double hMm = Math.max(4.0, box.height * scaleY);
+            double wMm = box.width * scaleX;
+            double hMm = box.height * scaleY;
 
             if (region.getRegionType() == PageRegionType.IMAGE) {
                 String imgFile = sanitizeAssetFileName(extractImageFile(region.getCustomAttributes()));
-                if (imgFile == null || imgFile.isBlank() || !Files.isRegularFile(assetsDir.resolve(imgFile))) {
+                if (imgFile == null || !Files.isRegularFile(assetsDir.resolve(imgFile))) {
+                    warnings.add("стр. " + entry.pageNum() + ": не найден ассет " + imgFile);
                     continue;
                 }
-                sb.append(String.format(
-                        Locale.ROOT,
-                        "  \\node[anchor=north west,inner sep=0pt] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
-                                + "    \\includegraphics[width=%.2fmm,height=%.2fmm,keepaspectratio]{assets/%s}%n"
-                                + "  };%n",
-                        xMm, yMm, wMm, hMm, imgFile
-                ));
-                continue;
-            }
+                sb.append(String.format(Locale.ROOT,
+                        "    \\node[anchor=north west,inner sep=0pt] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
+                                + "      \\includegraphics[width=%.2fmm,height=%.2fmm,keepaspectratio]{assets/%s}%%%n"
+                                + "    };%n",
+                        xMm, yMm, wMm, hMm, imgFile));
+            } else if (region.getRegionType() == PageRegionType.TEXT) {
+                List<String> lines = extractLines(region);
+                if (lines.isEmpty()) continue;
 
-            if (region.getRegionType() != PageRegionType.TEXT) {
-                continue;
-            }
-
-            List<String> lines = extractLines(region);
-            if (lines.isEmpty()) {
-                continue;
-            }
-
-            String subType = region.getSubType() == null ? "" : region.getSubType().toLowerCase(Locale.ROOT);
-            String stylePrefix = switch (subType) {
-                case "heading" -> "\\bfseries\\large ";
-                case "header" -> "\\itshape\\small ";
-                case "footnote" -> "\\footnotesize ";
-                default -> "";
-            };
-
-            StringBuilder body = new StringBuilder();
-            for (int i = 0; i < lines.size(); i++) {
-                if (i > 0) {
-                    body.append("\\\\*");
+                String subType = normSubType(region.getSubType());
+                double lineHeightMm = hMm / Math.max(1, lines.size());
+                double lineHeightPt = lineHeightMm * 72.0 / 25.4;
+                double fontSizePt = clamp(lineHeightPt / 1.2, 6.0, 24.0);
+                if ("heading".equals(subType)) {
+                    fontSizePt = clamp(fontSizePt * 1.15, 6.0, 28.0);
                 }
-                body.append(escapeLatex(lines.get(i)));
-            }
+                String style = switch (subType) {
+                    case "heading" -> "\\bfseries ";
+                    case "header" -> "\\itshape ";
+                    default -> "";
+                };
 
-            sb.append(String.format(
-                    Locale.ROOT,
-                    "  \\node[anchor=north west,inner sep=0pt,text width=%.2fmm,align=left] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
-                            + "    {\\setlength{\\parindent}{0pt}%s%s}%n"
-                            + "  };%n",
-                    wMm, xMm, yMm, stylePrefix, body
-            ));
+                StringBuilder body = new StringBuilder();
+                for (int i = 0; i < lines.size(); i++) {
+                    if (i > 0) body.append("\\\\");
+                    body.append(escapeLatex(lines.get(i)));
+                }
+
+                sb.append(String.format(Locale.ROOT,
+                        "    \\node[anchor=north west,inner sep=0pt,text width=%.2fmm,align=left] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
+                                + "      {\\setlength{\\parindent}{0pt}\\fontsize{%.1fpt}{%.1fpt}\\selectfont %s%s}%%%n"
+                                + "    };%n",
+                        wMm + 0.5, xMm, yMm, fontSizePt, lineHeightPt, style, body));
+            }
         }
 
-        sb.append("\\end{tikzpicture}\n");
+        sb.append("  \\end{tikzpicture}%\n");
+        sb.append("}%\n");
         sb.append("\\null\\clearpage\n");
         return sb.toString();
     }
 
-    /**
-     * Аккуратная современная книга: склейка переносов между строками,
-     * центровка заголовков/коротких блоков и плавающие иллюстрации.
-     */
-    private String renderBookPageTex(PageDocument doc, LayoutProfile profile, Path assetsDir) {
+    // ------------------------------------------------------------------ BOOK
+
+    private String renderBookPage(PageEntry entry, LayoutProfile profile, Path assetsDir, List<String> warnings) {
+        PageDocument doc = entry.doc();
         StringBuilder sb = new StringBuilder();
-        sb.append("% Auto-generated by scan2tex (mode=BOOK)\n");
-        sb.append("\\clearpage\n");
+        sb.append("% page_").append(String.format("%04d", entry.pageNum())).append(".tex (BOOK)\n");
 
-        List<PageDocument.Region> regions = new ArrayList<>(doc.getRegions());
-        regions.sort(Comparator.comparingInt((PageDocument.Region r) -> r.getCoords().toBoundingBox().y)
-                .thenComparingInt(r -> r.getCoords().toBoundingBox().x));
+        List<PageDocument.Region> regions = sortedRegions(doc);
 
-        double trimWidthMm = (profile != null && profile.pageGeometry() != null)
-                ? profile.pageGeometry().trimWidthMm()
-                : 145.0;
-        int imgW = Math.max(1, doc.getImageWidth());
+        if (regions.isEmpty()) {
+            sb.append("\\null\\clearpage\n");
+            return sb.toString();
+        }
 
+        // Обложка: стр. 1 с единственным ImageRegion
+        if (entry.pageNum() == 1 && regions.size() == 1
+                && regions.get(0).getRegionType() == PageRegionType.IMAGE) {
+            String imgFile = sanitizeAssetFileName(extractImageFile(regions.get(0).getCustomAttributes()));
+            if (imgFile != null && Files.isRegularFile(assetsDir.resolve(imgFile))) {
+                sb.append("\\thispagestyle{empty}%\n");
+                sb.append("\\noindent\\includegraphics[width=\\textwidth,height=\\textheight,keepaspectratio]")
+                  .append("{assets/").append(imgFile).append("}%\n");
+                sb.append("\\clearpage\n");
+                return sb.toString();
+            }
+        }
+
+        boolean prevWasHeading = true;
         for (PageDocument.Region region : regions) {
             if (region.getRegionType() == PageRegionType.IMAGE) {
                 String imgFile = sanitizeAssetFileName(extractImageFile(region.getCustomAttributes()));
-                if (imgFile == null || imgFile.isBlank() || !Files.isRegularFile(assetsDir.resolve(imgFile))) {
+                if (imgFile == null || !Files.isRegularFile(assetsDir.resolve(imgFile))) {
+                    warnings.add("стр. " + entry.pageNum() + ": не найден ассет " + imgFile);
                     continue;
                 }
                 Rectangle box = region.getCoords().toBoundingBox();
-                double ratio = Math.min(0.95, Math.max(0.25, (double) box.width / imgW));
-                double targetWidth = trimWidthMm * 0.75 * ratio;
-                sb.append("\\begin{figure}[htbp]\n\\centering\n");
-                sb.append(String.format(Locale.ROOT, "\\includegraphics[width=%.2fmm]{assets/%s}%n",
-                        targetWidth, imgFile));
+                int imgW = Math.max(1, doc.getImageWidth());
+                double ratio = Math.min(0.95, Math.max(0.20, (double) box.width / imgW));
+                sb.append("\\begin{figure}[H]\\centering\n");
+                sb.append(String.format(Locale.ROOT,
+                        "\\includegraphics[width=%.2f\\linewidth]{assets/%s}%n", ratio, imgFile));
                 sb.append("\\end{figure}\n\n");
+                prevWasHeading = false;
                 continue;
             }
 
-            if (region.getRegionType() != PageRegionType.TEXT) {
-                continue;
-            }
+            if (region.getRegionType() != PageRegionType.TEXT) continue;
 
             List<String> lines = extractLines(region);
-            if (lines.isEmpty()) {
-                continue;
-            }
+            if (lines.isEmpty()) continue;
 
+            String subType = normSubType(region.getSubType());
             String joined = joinLinesForBook(lines);
-            String subType = region.getSubType() == null ? "paragraph" : region.getSubType().toLowerCase(Locale.ROOT);
-            boolean looksCentered = isCenteredBlock(region.getCoords().toBoundingBox(), imgW, lines);
 
-            if ("heading".equals(subType) || looksCentered) {
-                sb.append("{\\centering\\bfseries ").append(escapeLatex(joined)).append("\\par}\\medskip\n\n");
+            if ("heading".equals(subType)) {
+                sb.append("{\\centering\\bfseries\\large ")
+                  .append(escapeLatex(joined)).append("\\par}\\medskip\n\n");
+                prevWasHeading = true;
             } else if ("header".equals(subType)) {
-                sb.append("{\\centering\\itshape\\small ").append(escapeLatex(joined)).append("\\par}\\smallskip\n\n");
+                sb.append("{\\centering\\itshape\\small ")
+                  .append(escapeLatex(joined)).append("\\par}\\smallskip\n\n");
+                prevWasHeading = false;
             } else if ("footnote".equals(subType)) {
-                sb.append("{\\footnotesize ").append(escapeLatex(joined)).append("\\par}\\smallskip\n\n");
+                sb.append("{\\footnotesize ")
+                  .append(escapeLatex(joined)).append("\\par}\\smallskip\n\n");
+                prevWasHeading = false;
+            } else if (looksCentered(region, doc, lines)) {
+                sb.append("{\\centering ")
+                  .append(escapeLatex(joined)).append("\\par}\\medskip\n\n");
+                prevWasHeading = true;
             } else {
+                if (prevWasHeading) sb.append("\\noindent ");
                 sb.append(escapeLatex(joined)).append("\\par\n\n");
+                prevWasHeading = false;
             }
         }
+
+        sb.append("\\clearpage\n");
         return sb.toString();
     }
+
+    // ------------------------------------------------------------------ main.tex
 
     private String renderMainTex(BookConfig config, LayoutProfile profile, List<Integer> pages, LayoutMode mode) {
         LayoutProfile.PageGeometry geom = profile != null ? profile.pageGeometry() : null;
         double trimW = geom != null ? geom.trimWidthMm() : 145.0;
         double trimH = geom != null ? geom.trimHeightMm() : 215.0;
-        double top = geom != null ? geom.marginsMm().top() : 18.0;
-        double bottom = geom != null ? geom.marginsMm().bottom() : 22.0;
-        double inner = geom != null ? geom.marginsMm().inner() : 16.0;
-        double outer = geom != null ? geom.marginsMm().outer() : 20.0;
+        LayoutProfile.MarginsMm m = geom != null ? geom.marginsMm() : null;
+        double top = m != null ? m.top() : 18.0;
+        double bottom = m != null ? m.bottom() : 22.0;
+        double inner = m != null ? m.inner() : 16.0;
+        double outer = m != null ? m.outer() : 20.0;
         boolean twoside = geom == null || geom.mirrorMargins();
 
-        LayoutProfile.TextStyle paraStyle = (profile != null && profile.typography() != null && profile.typography().styles() != null)
-                ? profile.typography().styles().get("paragraph")
-                : null;
-        String fontFamily = (paraStyle != null && paraStyle.fontFamily() != null && !paraStyle.fontFamily().isBlank())
-                ? paraStyle.fontFamily()
-                : "PT Astra Serif";
-        double fontSize = (paraStyle != null && paraStyle.fontSizePt() > 0) ? paraStyle.fontSizePt() : 10.5;
-        double leading = (paraStyle != null && paraStyle.lineHeightPt() > 0) ? paraStyle.lineHeightPt() : 12.5;
+        LayoutProfile.TextStyle para = (profile != null && profile.typography() != null
+                && profile.typography().styles() != null)
+                ? profile.typography().styles().get("paragraph") : null;
+        String fontFamily = (para != null && para.fontFamily() != null && !para.fontFamily().isBlank())
+                ? para.fontFamily() : "PT Astra Serif";
+        double fontSize = (para != null && para.fontSizePt() > 0) ? para.fontSizePt() : 10.5;
+        double leading = (para != null && para.lineHeightPt() > 0) ? para.lineHeightPt() : 12.5;
+        double parIndent = (profile != null && profile.typography() != null
+                && profile.typography().firstLineIndentMm() > 0)
+                ? profile.typography().firstLineIndentMm() : 5.0;
 
         int docClassSize = (int) Math.round(fontSize);
-        if (docClassSize != 10 && docClassSize != 11 && docClassSize != 12) {
-            docClassSize = 11;
-        }
+        if (docClassSize != 10 && docClassSize != 11 && docClassSize != 12) docClassSize = 11;
+
+        String lang = (profile != null && profile.typography() != null
+                && profile.typography().defaultLanguage() != null)
+                ? profile.typography().defaultLanguage() : "ru";
+        String polyglossiaLang = switch (lang.toLowerCase(Locale.ROOT)) {
+            case "ru", "rus", "russian" -> "russian";
+            case "en", "eng", "english" -> "english";
+            case "de", "deu", "german" -> "german";
+            case "fr", "fra", "french" -> "french";
+            default -> "russian";
+        };
 
         String title = (config != null && config.title() != null) ? config.title() : "scan2tex book";
 
@@ -267,23 +283,24 @@ public final class LuaLaTeXGenerator {
                 docClassSize, twoside ? "twoside" : "oneside"));
         sb.append("\\usepackage{fontspec}\n");
         sb.append("\\usepackage{polyglossia}\n");
-        sb.append("\\setdefaultlanguage{russian}\n");
+        sb.append("\\setdefaultlanguage{").append(polyglossiaLang).append("}\n");
         sb.append("\\usepackage{graphicx}\n");
         sb.append("\\usepackage{microtype}\n");
         if (mode == LayoutMode.LAYOUT) {
             sb.append("\\usepackage{tikz}\n");
+            sb.append("\\usepackage{eso-pic}\n");
+        } else {
+            sb.append("\\usepackage{float}\n");
         }
         sb.append(String.format(Locale.ROOT,
                 "\\usepackage[paperwidth=%.1fmm,paperheight=%.1fmm,top=%.1fmm,bottom=%.1fmm,inner=%.1fmm,outer=%.1fmm]{geometry}%n",
                 trimW, trimH, top, bottom, inner, outer));
-
         appendFontSetup(sb, fontFamily);
-
-        sb.append(String.format(Locale.ROOT, "\\AtBeginDocument{\\fontsize{%.1fpt}{%.1fpt}\\selectfont}%n",
-                fontSize, leading));
-        sb.append(String.format(Locale.ROOT, "\\linespread{%.4f}%n", leading / fontSize));
-        sb.append("\\setlength{\\parindent}{5mm}\n");
+        sb.append(String.format(Locale.ROOT,
+                "\\AtBeginDocument{\\fontsize{%.1fpt}{%.1fpt}\\selectfont}%n", fontSize, leading));
+        sb.append(String.format(Locale.ROOT, "\\setlength{\\parindent}{%.1fmm}%n", parIndent));
         sb.append("\\setlength{\\emergencystretch}{3em}\n");
+        sb.append("\\tracinglostchars=0\n");
         sb.append("\\title{").append(escapeLatex(title)).append("}\n");
         sb.append("\\begin{document}\n");
         for (int p : pages) {
@@ -294,62 +311,64 @@ public final class LuaLaTeXGenerator {
     }
 
     private static void appendFontSetup(StringBuilder sb, String fontFamily) {
-        String safeFont = escapeFontName(fontFamily);
-        if ("PT Astra Serif".equals(safeFont)) {
+        String safe = escapeFontName(fontFamily);
+        if ("PT Astra Serif".equals(safe)) {
             sb.append("\\IfFileExists{/usr/share/fonts/paratype-astra/PTAstraSerif-Regular.ttf}{%\n");
-            sb.append("  \\setmainfont{PTAstraSerif}[\n");
-            sb.append("    Path = /usr/share/fonts/paratype-astra/,\n");
-            sb.append("    UprightFont = *-Regular.ttf,\n");
-            sb.append("    ItalicFont = *-Italic.ttf,\n");
-            sb.append("    BoldFont = *-Bold.ttf,\n");
-            sb.append("    BoldItalicFont = *-BoldItalic.ttf\n");
+            sb.append("  \\setmainfont{PTAstraSerif}[%\n");
+            sb.append("    Path = /usr/share/fonts/paratype-astra/,%\n");
+            sb.append("    Extension = .ttf,%\n");
+            sb.append("    UprightFont = *-Regular,%\n");
+            sb.append("    ItalicFont = *-Italic,%\n");
+            sb.append("    BoldFont = *-Bold,%\n");
+            sb.append("    BoldItalicFont = *-BoldItalic%\n");
             sb.append("  ]%\n");
             sb.append("}{%\n");
-            sb.append("  \\IfFontExistsTF{PT Astra Serif}{%\n");
-            sb.append("    \\setmainfont{PT Astra Serif}%\n");
-            sb.append("  }{%\n");
-            sb.append("    \\setmainfont{Liberation Serif}%\n");
+            sb.append("  \\IfFontExistsTF{PT Astra Serif}{\\setmainfont{PT Astra Serif}}{%\n");
+            sb.append("    \\IfFontExistsTF{Liberation Serif}{\\setmainfont{Liberation Serif}}{\\setmainfont{DejaVu Serif}}%\n");
             sb.append("  }%\n");
             sb.append("}\n");
         } else {
-            sb.append("\\IfFontExistsTF{").append(safeFont).append("}{%\n");
-            sb.append("  \\setmainfont{").append(safeFont).append("}%\n");
-            sb.append("}{%\n");
-            sb.append("  \\IfFontExistsTF{Liberation Serif}{%\n");
-            sb.append("    \\setmainfont{Liberation Serif}%\n");
-            sb.append("  }{%\n");
-            sb.append("    \\setmainfont{DejaVu Serif}%\n");
-            sb.append("  }%\n");
+            sb.append("\\IfFontExistsTF{").append(safe).append("}{\\setmainfont{").append(safe).append("}}{%\n");
+            sb.append("  \\IfFontExistsTF{Liberation Serif}{\\setmainfont{Liberation Serif}}{\\setmainfont{DejaVu Serif}}%\n");
             sb.append("}\n");
         }
     }
 
-    private static boolean isCenteredBlock(Rectangle box, int pageWidthPx, List<String> lines) {
-        if (box.width <= 0 || pageWidthPx <= 0 || lines.size() > 4) {
-            return false;
-        }
-        double leftMargin = box.x;
-        double rightMargin = pageWidthPx - (box.x + box.width);
-        boolean symmetric = Math.abs(leftMargin - rightMargin) < pageWidthPx * 0.08;
-        boolean narrow = box.width < pageWidthPx * 0.72;
-        return symmetric && narrow;
+    // ------------------------------------------------------------------ helpers
+
+    private static List<PageDocument.Region> sortedRegions(PageDocument doc) {
+        List<PageDocument.Region> regions = new ArrayList<>(doc.getRegions());
+        regions.sort(Comparator
+                .comparingInt((PageDocument.Region r) -> r.getCoords().toBoundingBox().y)
+                .thenComparingInt(r -> r.getCoords().toBoundingBox().x));
+        return regions;
+    }
+
+    private static boolean looksCentered(PageDocument.Region region, PageDocument doc, List<String> lines) {
+        Rectangle box = region.getCoords().toBoundingBox();
+        int pageW = Math.max(1, doc.getImageWidth());
+        if (box.width <= 0 || lines.size() > 4) return false;
+        double left = box.x;
+        double right = pageW - (box.x + box.width);
+        boolean symmetric = Math.abs(left - right) < pageW * 0.08;
+        boolean narrow = box.width < pageW * 0.70;
+        int maxLen = lines.stream().mapToInt(String::length).max().orElse(0);
+        return symmetric && narrow && maxLen < 60;
     }
 
     private static String joinLinesForBook(List<String> lines) {
         StringBuilder sb = new StringBuilder();
-        for (String line : lines) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty()) continue;
-            if (sb.length() == 0) {
-                sb.append(trimmed);
-                continue;
-            }
+        for (String raw : lines) {
+            String t = raw.trim();
+            if (t.isEmpty()) continue;
+            if (sb.length() == 0) { sb.append(t); continue; }
             char last = sb.charAt(sb.length() - 1);
-            if ((last == '-' || last == '‐') && sb.length() > 2 && Character.isLetter(sb.charAt(sb.length() - 2))) {
+            if ((last == '-' || last == '\u2010')
+                    && sb.length() > 1 && Character.isLetter(sb.charAt(sb.length() - 2))) {
                 sb.setLength(sb.length() - 1);
-                sb.append(trimmed);
+                sb.append(t);
             } else {
-                sb.append(' ').append(trimmed);
+                sb.append(' ').append(t);
             }
         }
         return sb.toString();
@@ -369,9 +388,7 @@ public final class LuaLaTeXGenerator {
                 }
                 text = wSb.toString();
             }
-            if (!text.isBlank()) {
-                out.add(text.trim());
-            }
+            if (!text.isBlank()) out.add(text.trim());
         }
         if (out.isEmpty() && region.getTextEquiv() != null && !region.getTextEquiv().isBlank()) {
             out.add(region.getTextEquiv().trim());
@@ -380,9 +397,7 @@ public final class LuaLaTeXGenerator {
     }
 
     private static String extractImageFile(String customAttributes) {
-        if (customAttributes == null || customAttributes.isBlank()) {
-            return null;
-        }
+        if (customAttributes == null || customAttributes.isBlank()) return null;
         for (String part : customAttributes.split(";")) {
             String trimmed = part.trim();
             if (trimmed.startsWith("imageFile=")) {
@@ -393,21 +408,27 @@ public final class LuaLaTeXGenerator {
     }
 
     private static String sanitizeAssetFileName(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
+        if (raw == null || raw.isBlank()) return null;
         Path p = Path.of(raw.replace('\\', '/'));
         String name = p.getFileName().toString().replace("\\_", "_");
         return name.isBlank() ? null : name;
+    }
+
+    private static String normSubType(String subType) {
+        return subType == null ? "" : subType.trim().toLowerCase(Locale.ROOT);
     }
 
     private static String escapeFontName(String name) {
         return name == null ? "" : name.replace("{", "").replace("}", "").replace("\\", "");
     }
 
+    private static double clamp(double v, double lo, double hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
     private static String escapeLatex(String text) {
         if (text == null) return "";
-        StringBuilder sb = new StringBuilder(text.length());
+        StringBuilder sb = new StringBuilder(text.length() + 16);
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             switch (c) {
@@ -421,11 +442,11 @@ public final class LuaLaTeXGenerator {
                 case '_' -> sb.append("\\_");
                 case '~' -> sb.append("\\textasciitilde{}");
                 case '^' -> sb.append("\\textasciicircum{}");
+                case '\u00AD' -> { /* soft hyphen — drop */ }
+                case '\u00A0' -> sb.append('~');
                 default -> sb.append(c);
             }
         }
         return sb.toString();
     }
-
-    public record PageEntry(int pageNum, PageDocument doc) {}
 }

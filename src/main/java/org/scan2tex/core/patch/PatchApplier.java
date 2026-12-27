@@ -7,7 +7,6 @@ import org.scan2tex.core.pagexml.PageDocument;
 import org.scan2tex.util.GeometryUtils;
 
 import java.awt.Rectangle;
-import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -88,37 +87,46 @@ public final class PatchApplier {
     }
 
     private static boolean matchesBoxMm(Rectangle pxBox, PatchFile.BoundingBoxMm targetMm, int dpi) {
-        if (targetMm == null) {
-            return true;
-        }
+        if (targetMm == null) return true;
         GeometryUtils.RectangleMm actual = GeometryUtils.pxBoxToMmBox(pxBox, dpi);
         double tol = Math.max(0.0, targetMm.toleranceMm());
-        return Math.abs(actual.x() - targetMm.x()) <= tol
+        boolean exact = Math.abs(actual.x() - targetMm.x()) <= tol
                 && Math.abs(actual.y() - targetMm.y()) <= tol
                 && Math.abs(actual.width() - targetMm.width()) <= tol
                 && Math.abs(actual.height() - targetMm.height()) <= tol;
+        if (exact) return true;
+
+        // fallback: IoU >= 0.5
+        double ix1 = Math.max(actual.x(), targetMm.x());
+        double iy1 = Math.max(actual.y(), targetMm.y());
+        double ix2 = Math.min(actual.x() + actual.width(), targetMm.x() + targetMm.width());
+        double iy2 = Math.min(actual.y() + actual.height(), targetMm.y() + targetMm.height());
+        if (ix2 <= ix1 || iy2 <= iy1) return false;
+        double inter = (ix2 - ix1) * (iy2 - iy1);
+        double union = actual.width() * actual.height()
+                + targetMm.width() * targetMm.height() - inter;
+        return union > 0 && inter / union >= 0.5;
+    }
+
+    private static String normalize(String s) {
+        return s == null ? "" : s.replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
     }
 
     private static boolean matchesCondition(String actualText, PatchFile.MatchCondition match) {
-        if (match == null) {
-            return true;
-        }
-        String actual = actualText == null ? "" : actualText.trim();
-        String expected = match.expectedOcrText() == null ? "" : match.expectedOcrText().trim();
+        if (match == null) return true;
+        String actual = normalize(actualText);
+        String expected = normalize(match.expectedOcrText());
         PatchFile.MatchMode mode = match.mode() == null ? PatchFile.MatchMode.EXACT : match.mode();
 
         boolean matched = switch (mode) {
             case EXACT -> actual.equals(expected);
             case CONTAINS -> !expected.isEmpty() && actual.contains(expected);
-            case REGEX -> !expected.isEmpty() && Pattern.compile(expected, Pattern.DOTALL).matcher(actual).find();
+            case REGEX -> !expected.isEmpty()
+                    && Pattern.compile(expected, Pattern.DOTALL).matcher(actual).find();
         };
-
-        if (matched) {
-            return true;
-        }
+        if (matched) return true;
         if (match.maxLevenshteinDistance() > 0 && !expected.isEmpty()) {
-            int dist = LEVENSHTEIN.apply(actual, expected);
-            return dist <= match.maxLevenshteinDistance();
+            return LEVENSHTEIN.apply(actual, expected) <= match.maxLevenshteinDistance();
         }
         return false;
     }

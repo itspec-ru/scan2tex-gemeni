@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.scan2tex.core.pagexml.PageDocument;
 import org.scan2tex.core.pagexml.PageRegionType;
 import org.scan2tex.core.pagexml.PageXmlMapper;
+import org.scan2tex.core.ocr.TesseractOcrEngine;
 import org.scan2tex.preprocess.PageMetadata;
 
 import javax.imageio.ImageIO;

@@ -18,6 +18,10 @@ public final class ConfigLoader {
     public static LayoutProfile loadProfile(Path profilesDir, String profileId) throws IOException {
         Path profilePath = profilesDir.resolve(profileId + ".json");
         if (!Files.exists(profilePath)) {
+            Path alt = Path.of("profiles", profileId + ".json");
+            if (Files.exists(alt)) profilePath = alt;
+        }
+        if (!Files.exists(profilePath)) {
             throw new IOException("Профиль вёрстки не найден: " + profilePath.toAbsolutePath());
         }
         return MAPPER.readValue(profilePath.toFile(), LayoutProfile.class);
@@ -42,34 +46,23 @@ public final class ConfigLoader {
         MAPPER.writeValue(patchPath.toFile(), patchFile);
     }
 
-    /**
-     * Возвращает эффективный профиль для книги с учётом переопределений шрифтов в book-config.json.
-     */
     public static LayoutProfile resolveEffectiveProfile(LayoutProfile baseProfile, BookConfig bookConfig) {
         if (bookConfig.styleOverrides() == null || bookConfig.styleOverrides().isEmpty()) {
             return baseProfile;
         }
-        Map<String, LayoutProfile.TextStyle> mergedStyles = new HashMap<>();
+        Map<String, LayoutProfile.TextStyle> merged = new HashMap<>();
         if (baseProfile.typography() != null && baseProfile.typography().styles() != null) {
-            mergedStyles.putAll(baseProfile.typography().styles());
+            merged.putAll(baseProfile.typography().styles());
         }
-        mergedStyles.putAll(bookConfig.styleOverrides());
+        merged.putAll(bookConfig.styleOverrides());
 
-        LayoutProfile.Typography updatedTypography = new LayoutProfile.Typography(
-                baseProfile.typography().gridLinesPerPage(),
-                baseProfile.typography().baselineSkipPt(),
-                baseProfile.typography().firstLineIndentMm(),
-                baseProfile.typography().defaultLanguage(),
-                Map.copyOf(mergedStyles)
-        );
+        LayoutProfile.Typography tp = baseProfile.typography();
+        LayoutProfile.Typography updated = tp != null
+                ? new LayoutProfile.Typography(tp.gridLinesPerPage(), tp.baselineSkipPt(),
+                        tp.firstLineIndentMm(), tp.defaultLanguage(), Map.copyOf(merged))
+                : new LayoutProfile.Typography(0, 12.5, 5.0, "ru", Map.copyOf(merged));
 
-        return new LayoutProfile(
-                baseProfile.profileId(),
-                baseProfile.description(),
-                baseProfile.dpiReference(),
-                baseProfile.pageGeometry(),
-                baseProfile.zonesMm(),
-                updatedTypography
-        );
+        return new LayoutProfile(baseProfile.profileId(), baseProfile.description(),
+                baseProfile.dpiReference(), baseProfile.pageGeometry(), baseProfile.zonesMm(), updated);
     }
 }

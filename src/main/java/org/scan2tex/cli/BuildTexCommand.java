@@ -11,6 +11,7 @@ import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -43,6 +44,9 @@ public class BuildTexCommand implements Callable<Integer> {
 
     @Option(names = {"--compile"}, defaultValue = "false", description = "Запустить lualatex после генерации")
     private boolean compile;
+
+    @Option(names = {"--max-passes"}, defaultValue = "3", description = "Максимум проходов lualatex при Rerun")
+    private int maxPasses;
 
     @Mixin
     private PageRangeOption pageRange;
@@ -95,22 +99,40 @@ public class BuildTexCommand implements Callable<Integer> {
         LuaLaTeXGenerator.BuildResult res = generator.generate(
                 cfg, profile, entries, assetsSource, texProjectDir, layoutMode
         );
-        System.out.printf("Режим: %s | Сгенерировано страниц TeX: %d | скопировано ассетов: %d | %s%n",
+        System.out.printf("Режим: %s | страниц TeX: %d | ассетов: %d | %s%n",
                 layoutMode, res.pagesGenerated(), res.assetsCopied(), res.mainTexPath());
+        for (String w : res.warnings()) {
+            System.err.println("  WARN: " + w);
+        }
 
         if (compile) {
-            Process proc = new ProcessBuilder(
-                    "lualatex", "-interaction=nonstopmode", "-halt-on-error", "main.tex"
-            )
-                    .directory(texProjectDir.toFile())
-                    .inheritIO()
-                    .start();
-            int code = proc.waitFor();
+            int code = runLuaLaTeX(texProjectDir, maxPasses);
             if (code != 0) {
                 System.err.println("lualatex завершился с кодом " + code);
                 return code;
             }
         }
         return 0;
+    }
+
+    private int runLuaLaTeX(Path dir, int maxPasses) throws Exception {
+        int code = 0;
+        for (int pass = 1; pass <= maxPasses; pass++) {
+            Process proc = new ProcessBuilder(
+                    "lualatex", "-interaction=nonstopmode", "-halt-on-error", "main.tex"
+            )
+                    .directory(dir.toFile())
+                    .inheritIO()
+                    .start();
+            code = proc.waitFor();
+            if (code != 0) return code;
+
+            Path log = dir.resolve("main.log");
+            if (!Files.exists(log)) break;
+            String content = Files.readString(log, StandardCharsets.ISO_8859_1);
+            boolean needRerun = content.contains("Rerun") || content.contains("rerun");
+            if (!needRerun) break;
+        }
+        return code;
     }
 }

@@ -135,7 +135,7 @@ public class PageIngestor {
         if (targetW <= 0 || targetH <= 0) return img;
         double ratioW = Math.abs(img.getWidth() - targetW) / (double) targetW;
         double ratioH = Math.abs(img.getHeight() - targetH) / (double) targetH;
-        if (ratioW < 0.10 && ratioH < 0.10) {
+        if (ratioW < 0.03 && ratioH < 0.03) {
             return img;
         }
         BufferedImage resized = new BufferedImage(targetW, targetH, BufferedImage.TYPE_3BYTE_BGR);

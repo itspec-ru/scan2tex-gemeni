@@ -25,22 +25,19 @@ public final class ImagePreprocessor {
         }
     }
 
-    /**
-     * Сохраняет цветное изображение, устраняя только реальный перекос сканирования (-5..+5 град.).
-     */
     public BufferedImage process(BufferedImage source, boolean deskewEnabled, boolean binarize) {
         ensureOpenCvLoaded();
 
-        Mat bgr = bufferedImageToMat(source);
+        Mat src = bufferedImageToMat(source);
         Mat gray = new Mat();
         Mat rotated = null;
         Mat grayForBin = null;
         Mat binary = null;
         try {
-            if (bgr.channels() == 3) {
-                Imgproc.cvtColor(bgr, gray, Imgproc.COLOR_BGR2GRAY);
+            if (src.channels() == 3) {
+                Imgproc.cvtColor(src, gray, Imgproc.COLOR_BGR2GRAY);
             } else {
-                gray = bgr.clone();
+                gray = src.clone();
             }
 
             double angle = 0.0;
@@ -48,9 +45,9 @@ public final class ImagePreprocessor {
                 angle = estimateSkewAngleProjection(gray);
             }
 
-            Mat current = bgr;
+            Mat current = src;
             if (Math.abs(angle) >= 0.10 && Math.abs(angle) <= 5.0) {
-                rotated = rotateImage(bgr, angle);
+                rotated = rotateImage(src, angle);
                 current = rotated;
             }
 
@@ -76,14 +73,10 @@ public final class ImagePreprocessor {
 
             return matToBufferedImage(current);
         } finally {
-            releaseQuietly(binary, grayForBin, rotated, gray, bgr);
+            releaseQuietly(binary, grayForBin, rotated, gray, src);
         }
     }
 
-    /**
-     * Оценка угла перекоса методом дисперсии горизонтальных проекций (в диапазоне -5..+5 градусов).
-     * При точном выравнивании строк текста сумма квадратов разностей соседних строк пикселей максимальна.
-     */
     private double estimateSkewAngleProjection(Mat gray) {
         double scale = Math.min(1.0, 1000.0 / Math.max(gray.cols(), gray.rows()));
         Mat small = new Mat();
@@ -157,7 +150,8 @@ public final class ImagePreprocessor {
         Mat dst = new Mat();
         try {
             Scalar bg = (src.channels() == 3) ? new Scalar(255, 255, 255) : new Scalar(255);
-            Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, bg);
+            int interp = (src.channels() == 3) ? Imgproc.INTER_CUBIC : Imgproc.INTER_LINEAR;
+            Imgproc.warpAffine(src, dst, rotMat, src.size(), interp, Core.BORDER_CONSTANT, bg);
             return dst;
         } finally {
             rotMat.release();
@@ -177,6 +171,26 @@ public final class ImagePreprocessor {
     }
 
     private static Mat bufferedImageToMat(BufferedImage bi) {
+        if (bi.getType() == BufferedImage.TYPE_BYTE_GRAY
+                && bi.getRaster().getDataBuffer() instanceof DataBufferByte db) {
+            int w = bi.getWidth(), h = bi.getHeight();
+            byte[] data = db.getData();
+            if (data.length == w * h) {
+                Mat mat = new Mat(h, w, CvType.CV_8UC1);
+                mat.put(0, 0, data);
+                return mat;
+            }
+            Mat mat = new Mat(h, w, CvType.CV_8UC1);
+            int[] row = new int[w];
+            for (int y = 0; y < h; y++) {
+                bi.getRaster().getPixels(0, y, w, 1, row);
+                byte[] bytes = new byte[w];
+                for (int x = 0; x < w; x++) bytes[x] = (byte) (row[x] & 0xFF);
+                mat.put(y, 0, bytes);
+            }
+            return mat;
+        }
+
         BufferedImage converted = new BufferedImage(bi.getWidth(), bi.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
         var g = converted.createGraphics();
         try {
@@ -201,9 +215,7 @@ public final class ImagePreprocessor {
     private static void releaseQuietly(Mat... mats) {
         if (mats == null) return;
         for (Mat m : mats) {
-            if (m != null) {
-                m.release();
-            }
+            if (m != null) m.release();
         }
     }
 }

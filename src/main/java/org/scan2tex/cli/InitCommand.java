@@ -32,10 +32,14 @@ public class InitCommand implements Callable<Integer> {
     @Override
     public Integer call() throws Exception {
         Files.createDirectories(workDir.resolve("01_images"));
+        Files.createDirectories(workDir.resolve("01_preprocessed"));
+        Files.createDirectories(workDir.resolve("01_straightened"));
         Files.createDirectories(workDir.resolve("02_pagexml_raw"));
         Files.createDirectories(workDir.resolve("03_pagexml_patched"));
         Files.createDirectories(workDir.resolve("04_tex_project/pages"));
         Files.createDirectories(workDir.resolve("04_tex_project/assets"));
+        Files.createDirectories(workDir.resolve("debug_preproc"));
+        Files.createDirectories(workDir.resolve("debug_lines"));
 
         String bookId = workDir.getFileName().toString();
         BookConfig config = new BookConfig(
