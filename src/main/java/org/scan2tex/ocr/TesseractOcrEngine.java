@@ -10,6 +10,7 @@ import org.scan2tex.preprocess.PageMetadata;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.awt.image.ComponentSampleModel;
 import java.awt.image.DataBufferByte;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -201,7 +202,6 @@ public class TesseractOcrEngine implements AutoCloseable {
             return idx - 1;
         }
 
-        // Fallback when page_XXXX_meta.json is absent: attach existing page_XXXX_img_YY.png files.
         if (metaDir == null || !Files.isDirectory(metaDir)) {
             return 0;
         }
@@ -303,7 +303,6 @@ public class TesseractOcrEngine implements AutoCloseable {
             api.TessResultIteratorDelete(ri);
         }
 
-        // Prune empty non-text blocks and assign clean sequential IDs.
         List<PageDocument.Region> result = new ArrayList<>();
         int rIdx = 1;
         for (PageDocument.Region region : rawRegions) {
@@ -398,8 +397,24 @@ public class TesseractOcrEngine implements AutoCloseable {
         int h = img.getHeight();
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h);
 
-        if (img.getType() == BufferedImage.TYPE_BYTE_GRAY && img.getRaster().getDataBuffer() instanceof DataBufferByte db) {
-            buf.put(db.getData(), 0, w * h);
+        if (img.getType() == BufferedImage.TYPE_BYTE_GRAY
+                && img.getRaster().getDataBuffer() instanceof DataBufferByte db) {
+            byte[] data = db.getData();
+            int scanlineStride = img.getRaster().getSampleModel() instanceof ComponentSampleModel csm
+                    ? csm.getScanlineStride()
+                    : w;
+            if (scanlineStride == w && data.length >= w * h) {
+                buf.put(data, 0, w * h);
+                buf.flip();
+                return buf;
+            }
+            int[] row = new int[w];
+            for (int y = 0; y < h; y++) {
+                img.getRaster().getPixels(0, y, w, 1, row);
+                for (int x = 0; x < w; x++) {
+                    buf.put((byte) (row[x] & 0xFF));
+                }
+            }
             buf.flip();
             return buf;
         }

@@ -100,8 +100,11 @@ public final class PageXmlMapper {
             transformer.setOutputProperty("{http://apache.org}indent-amount", "2");
             transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
 
-            Files.createDirectories(outputPath.getParent());
-            try (OutputStream out = Files.newOutputStream(outputPath)) {
+            Path normalized = outputPath.toAbsolutePath().normalize();
+            if (normalized.getParent() != null) {
+                Files.createDirectories(normalized.getParent());
+            }
+            try (OutputStream out = Files.newOutputStream(normalized)) {
                 transformer.transform(new DOMSource(doc), new StreamResult(out));
             }
         } catch (Exception e) {
@@ -243,24 +246,26 @@ public final class PageXmlMapper {
         parent.appendChild(coordsEl);
     }
 
-private static void appendTextEquiv(Document doc, Element parent, String text, Double confidence) {
-if (text == null) return;
-Element teEl = doc.createElementNS(PageDocument.NAMESPACE, "TextEquiv");
-if (confidence != null) {
-teEl.setAttribute("conf", String.format(java.util.Locale.US, "%.4f", confidence));
-}
-Element unicodeEl = doc.createElementNS(PageDocument.NAMESPACE, "Unicode");
-unicodeEl.setTextContent(text);
-teEl.appendChild(unicodeEl);
-parent.appendChild(teEl);
-}
-private static void appendTextElement(Document doc, Element parent, String tag, String text) {
-Element el = doc.createElementNS(PageDocument.NAMESPACE, tag);
-el.setTextContent(text);
-parent.appendChild(el);
-}
-private static int parseIntSafe(String val) {
-if (val == null || val.isBlank()) return 0;
-return Integer.parseInt(val.trim());
-}
+    private static void appendTextEquiv(Document doc, Element parent, String text, Double confidence) {
+        if (text == null) return;
+        Element teEl = doc.createElementNS(PageDocument.NAMESPACE, "TextEquiv");
+        if (confidence != null) {
+            teEl.setAttribute("conf", String.format(java.util.Locale.US, "%.4f", confidence));
+        }
+        Element unicodeEl = doc.createElementNS(PageDocument.NAMESPACE, "Unicode");
+        unicodeEl.setTextContent(text);
+        teEl.appendChild(unicodeEl);
+        parent.appendChild(teEl);
+    }
+
+    private static void appendTextElement(Document doc, Element parent, String tag, String text) {
+        Element el = doc.createElementNS(PageDocument.NAMESPACE, tag);
+        el.setTextContent(text);
+        parent.appendChild(el);
+    }
+
+    private static int parseIntSafe(String val) {
+        if (val == null || val.isBlank()) return 0;
+        return Integer.parseInt(val.trim());
+    }
 }

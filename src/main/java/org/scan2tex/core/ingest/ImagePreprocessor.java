@@ -33,43 +33,51 @@ public final class ImagePreprocessor {
 
         Mat bgr = bufferedImageToMat(source);
         Mat gray = new Mat();
-        if (bgr.channels() == 3) {
-            Imgproc.cvtColor(bgr, gray, Imgproc.COLOR_BGR2GRAY);
-        } else {
-            gray = bgr.clone();
-        }
-
-        double angle = 0.0;
-        if (deskewEnabled) {
-            angle = estimateSkewAngleProjection(gray);
-        }
-
-        Mat result = bgr;
-        if (Math.abs(angle) >= 0.10 && Math.abs(angle) <= 5.0) {
-            result = rotateImage(bgr, angle);
-        }
-
-        if (binarize) {
-            Mat grayForBin = new Mat();
-            if (result.channels() == 3) {
-                Imgproc.cvtColor(result, grayForBin, Imgproc.COLOR_BGR2GRAY);
+        Mat rotated = null;
+        Mat grayForBin = null;
+        Mat binary = null;
+        try {
+            if (bgr.channels() == 3) {
+                Imgproc.cvtColor(bgr, gray, Imgproc.COLOR_BGR2GRAY);
             } else {
-                grayForBin = result;
+                gray = bgr.clone();
             }
-            Mat binary = new Mat();
-            Imgproc.adaptiveThreshold(
-                    grayForBin,
-                    binary,
-                    255,
-                    Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                    Imgproc.THRESH_BINARY,
-                    31,
-                    12
-            );
-            result = binary;
-        }
 
-        return matToBufferedImage(result);
+            double angle = 0.0;
+            if (deskewEnabled) {
+                angle = estimateSkewAngleProjection(gray);
+            }
+
+            Mat current = bgr;
+            if (Math.abs(angle) >= 0.10 && Math.abs(angle) <= 5.0) {
+                rotated = rotateImage(bgr, angle);
+                current = rotated;
+            }
+
+            if (binarize) {
+                if (current.channels() == 3) {
+                    grayForBin = new Mat();
+                    Imgproc.cvtColor(current, grayForBin, Imgproc.COLOR_BGR2GRAY);
+                } else {
+                    grayForBin = current.clone();
+                }
+                binary = new Mat();
+                Imgproc.adaptiveThreshold(
+                        grayForBin,
+                        binary,
+                        255,
+                        Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                        Imgproc.THRESH_BINARY,
+                        31,
+                        12
+                );
+                current = binary;
+            }
+
+            return matToBufferedImage(current);
+        } finally {
+            releaseQuietly(binary, grayForBin, rotated, gray, bgr);
+        }
     }
 
     /**
@@ -77,87 +85,105 @@ public final class ImagePreprocessor {
      * При точном выравнивании строк текста сумма квадратов разностей соседних строк пикселей максимальна.
      */
     private double estimateSkewAngleProjection(Mat gray) {
-        // Уменьшаем изображение для быстрого и устойчивого поиска угла
         double scale = Math.min(1.0, 1000.0 / Math.max(gray.cols(), gray.rows()));
         Mat small = new Mat();
-        if (scale < 1.0) {
-            Imgproc.resize(gray, small, new org.opencv.core.Size(), scale, scale, Imgproc.INTER_AREA);
-        } else {
-            small = gray;
-        }
-
         Mat binaryInv = new Mat();
-        Imgproc.threshold(small, binaryInv, 0, 255, Imgproc.THRESH_BINARY_INV | Imgproc.THRESH_OTSU);
-
-        // Проверяем, не пустая ли страница (меньше 0.2% чёрных пикселей)
-        int nonZero = Core.countNonZero(binaryInv);
-        if (nonZero < (small.rows() * small.cols() * 0.002)) {
-            return 0.0;
-        }
-
-        double bestAngle = 0.0;
-        double bestScore = -1.0;
-
-        // Грубый поиск с шагом 0.5 градуса от -5.0 до +5.0
-        for (double a = -5.0; a <= 5.0; a += 0.5) {
-            double score = computeProjectionScore(binaryInv, a);
-            if (score > bestScore) {
-                bestScore = score;
-                bestAngle = a;
+        try {
+            if (scale < 1.0) {
+                Imgproc.resize(gray, small, new org.opencv.core.Size(), scale, scale, Imgproc.INTER_AREA);
+            } else {
+                small = gray.clone();
             }
-        }
 
-        // Точный поиск вокруг лучшего угла с шагом 0.1 градуса
-        double start = Math.max(-5.0, bestAngle - 0.5);
-        double end = Math.min(5.0, bestAngle + 0.5);
-        for (double a = start; a <= end; a += 0.1) {
-            double score = computeProjectionScore(binaryInv, a);
-            if (score > bestScore) {
-                bestScore = score;
-                bestAngle = a;
+            Imgproc.threshold(small, binaryInv, 0, 255, Imgproc.THRESH_BINARY_INV | Imgproc.THRESH_OTSU);
+
+            int nonZero = Core.countNonZero(binaryInv);
+            if (nonZero < (small.rows() * small.cols() * 0.002)) {
+                return 0.0;
             }
-        }
 
-        return bestAngle;
+            double bestAngle = 0.0;
+            double bestScore = -1.0;
+
+            for (double a = -5.0; a <= 5.0; a += 0.5) {
+                double score = computeProjectionScore(binaryInv, a);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestAngle = a;
+                }
+            }
+
+            double start = Math.max(-5.0, bestAngle - 0.5);
+            double end = Math.min(5.0, bestAngle + 0.5);
+            for (double a = start; a <= end; a += 0.1) {
+                double score = computeProjectionScore(binaryInv, a);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestAngle = a;
+                }
+            }
+
+            return bestAngle;
+        } finally {
+            releaseQuietly(binaryInv, small);
+        }
     }
 
     private double computeProjectionScore(Mat binaryInv, double angle) {
-        Mat rotated = (Math.abs(angle) < 1e-6) ? binaryInv : rotateImageBlackBg(binaryInv, angle);
+        Mat rotated = (Math.abs(angle) < 1e-6) ? null : rotateImageBlackBg(binaryInv, angle);
+        Mat target = (rotated != null) ? rotated : binaryInv;
         Mat rowSums = new Mat();
-        Core.reduce(rotated, rowSums, 1, Core.REDUCE_SUM, CvType.CV_64F);
+        try {
+            Core.reduce(target, rowSums, 1, Core.REDUCE_SUM, CvType.CV_64F);
 
-        int rows = rowSums.rows();
-        double[] vals = new double[rows];
-        rowSums.get(0, 0, vals);
+            int rows = rowSums.rows();
+            double[] vals = new double[rows];
+            rowSums.get(0, 0, vals);
 
-        double score = 0.0;
-        for (int i = 1; i < rows; i++) {
-            double diff = vals[i] - vals[i - 1];
-            score += diff * diff;
+            double score = 0.0;
+            for (int i = 1; i < rows; i++) {
+                double diff = vals[i] - vals[i - 1];
+                score += diff * diff;
+            }
+            return score;
+        } finally {
+            releaseQuietly(rowSums, rotated);
         }
-        return score;
     }
 
     private Mat rotateImage(Mat src, double angleDegrees) {
         Point center = new Point(src.cols() / 2.0, src.rows() / 2.0);
         Mat rotMat = Imgproc.getRotationMatrix2D(center, angleDegrees, 1.0);
         Mat dst = new Mat();
-        Scalar bg = (src.channels() == 3) ? new Scalar(255, 255, 255) : new Scalar(255);
-        Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, bg);
-        return dst;
+        try {
+            Scalar bg = (src.channels() == 3) ? new Scalar(255, 255, 255) : new Scalar(255);
+            Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, bg);
+            return dst;
+        } finally {
+            rotMat.release();
+        }
     }
 
     private Mat rotateImageBlackBg(Mat src, double angleDegrees) {
         Point center = new Point(src.cols() / 2.0, src.rows() / 2.0);
         Mat rotMat = Imgproc.getRotationMatrix2D(center, angleDegrees, 1.0);
         Mat dst = new Mat();
-        Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, new Scalar(0));
-        return dst;
+        try {
+            Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, new Scalar(0));
+            return dst;
+        } finally {
+            rotMat.release();
+        }
     }
 
     private static Mat bufferedImageToMat(BufferedImage bi) {
         BufferedImage converted = new BufferedImage(bi.getWidth(), bi.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
-        converted.getGraphics().drawImage(bi, 0, 0, null);
+        var g = converted.createGraphics();
+        try {
+            g.drawImage(bi, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
         byte[] data = ((DataBufferByte) converted.getRaster().getDataBuffer()).getData();
         Mat mat = new Mat(converted.getHeight(), converted.getWidth(), CvType.CV_8UC3);
         mat.put(0, 0, data);
@@ -170,5 +196,14 @@ public final class ImagePreprocessor {
         byte[] data = ((DataBufferByte) image.getRaster().getDataBuffer()).getData();
         mat.get(0, 0, data);
         return image;
+    }
+
+    private static void releaseQuietly(Mat... mats) {
+        if (mats == null) return;
+        for (Mat m : mats) {
+            if (m != null) {
+                m.release();
+            }
+        }
     }
 }

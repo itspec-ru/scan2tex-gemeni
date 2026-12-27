@@ -13,7 +13,9 @@ import picocli.CommandLine.Command;
                 StraightenCommand.class,
                 OcrCommand.class,
                 InitCommand.class,
-                IngestCommand.class
+                IngestCommand.class,
+                PatchCommand.class,
+                BuildTexCommand.class
         }
 )
 public class Scan2TexCli implements Runnable {

@@ -1,0 +1,125 @@
+package org.scan2tex.core.patch;
+
+import org.apache.commons.text.similarity.LevenshteinDistance;
+import org.scan2tex.config.LayoutProfile;
+import org.scan2tex.config.PatchFile;
+import org.scan2tex.core.pagexml.PageDocument;
+import org.scan2tex.util.GeometryUtils;
+
+import java.awt.Rectangle;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+public final class PatchApplier {
+
+    private static final LevenshteinDistance LEVENSHTEIN = LevenshteinDistance.getDefaultInstance();
+
+    public record PatchStats(int rulesEvaluated, int rulesApplied, int linesModified) {}
+
+    public PatchStats apply(
+            int pageNum,
+            PageDocument doc,
+            LayoutProfile profile,
+            PatchFile patchFile
+    ) {
+        if (patchFile == null || patchFile.rules() == null || patchFile.rules().isEmpty()) {
+            return new PatchStats(0, 0, 0);
+        }
+
+        int dpi = (profile != null && profile.dpiReference() > 0) ? profile.dpiReference() : 300;
+        int evaluated = 0;
+        int applied = 0;
+        int linesModified = 0;
+
+        for (PatchFile.PatchRule rule : patchFile.rules()) {
+            if (rule == null || !rule.enabled() || rule.page() != pageNum) {
+                continue;
+            }
+            evaluated++;
+            boolean ruleMatchedAny = false;
+
+            for (PageDocument.Region region : doc.getRegions()) {
+                if (!matchesRegionType(region, rule.regionType())) {
+                    continue;
+                }
+                if (!matchesBoxMm(region.getCoords().toBoundingBox(), rule.boundingBoxMm(), dpi)) {
+                    continue;
+                }
+
+                if (rule.replacement() != null) {
+                    if (!region.getTextLines().isEmpty()) {
+                        for (PageDocument.TextLine line : region.getTextLines()) {
+                            String current = line.getTextEquiv();
+                            if (matchesCondition(current, rule.match())) {
+                                line.setTextEquiv(rule.replacement());
+                                line.getWords().clear();
+                                linesModified++;
+                                ruleMatchedAny = true;
+                            }
+                        }
+                    } else if (matchesCondition(region.getTextEquiv(), rule.match())) {
+                        region.setTextEquiv(rule.replacement());
+                        ruleMatchedAny = true;
+                    }
+                }
+            }
+
+            if (ruleMatchedAny) {
+                applied++;
+            }
+        }
+
+        return new PatchStats(evaluated, applied, linesModified);
+    }
+
+    private static boolean matchesRegionType(PageDocument.Region region, String expectedType) {
+        if (expectedType == null || expectedType.isBlank() || "*".equals(expectedType.trim())) {
+            return true;
+        }
+        String normalized = expectedType.trim().toUpperCase(Locale.ROOT);
+        if (region.getRegionType().name().equals(normalized)) {
+            return true;
+        }
+        if (region.getRegionType().xmlTag().equalsIgnoreCase(expectedType.trim())) {
+            return true;
+        }
+        return region.getSubType() != null && region.getSubType().equalsIgnoreCase(expectedType.trim());
+    }
+
+    private static boolean matchesBoxMm(Rectangle pxBox, PatchFile.BoundingBoxMm targetMm, int dpi) {
+        if (targetMm == null) {
+            return true;
+        }
+        GeometryUtils.RectangleMm actual = GeometryUtils.pxBoxToMmBox(pxBox, dpi);
+        double tol = Math.max(0.0, targetMm.toleranceMm());
+        return Math.abs(actual.x() - targetMm.x()) <= tol
+                && Math.abs(actual.y() - targetMm.y()) <= tol
+                && Math.abs(actual.width() - targetMm.width()) <= tol
+                && Math.abs(actual.height() - targetMm.height()) <= tol;
+    }
+
+    private static boolean matchesCondition(String actualText, PatchFile.MatchCondition match) {
+        if (match == null) {
+            return true;
+        }
+        String actual = actualText == null ? "" : actualText.trim();
+        String expected = match.expectedOcrText() == null ? "" : match.expectedOcrText().trim();
+        PatchFile.MatchMode mode = match.mode() == null ? PatchFile.MatchMode.EXACT : match.mode();
+
+        boolean matched = switch (mode) {
+            case EXACT -> actual.equals(expected);
+            case CONTAINS -> !expected.isEmpty() && actual.contains(expected);
+            case REGEX -> !expected.isEmpty() && Pattern.compile(expected, Pattern.DOTALL).matcher(actual).find();
+        };
+
+        if (matched) {
+            return true;
+        }
+        if (match.maxLevenshteinDistance() > 0 && !expected.isEmpty()) {
+            int dist = LEVENSHTEIN.apply(actual, expected);
+            return dist <= match.maxLevenshteinDistance();
+        }
+        return false;
+    }
+}
