@@ -1,0 +1,174 @@
+package org.scan2tex.core.ingest;
+
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferByte;
+import nu.pattern.OpenCV;
+import org.opencv.core.Core;
+import org.opencv.core.CvType;
+import org.opencv.core.Mat;
+import org.opencv.core.Point;
+import org.opencv.core.Scalar;
+import org.opencv.imgproc.Imgproc;
+
+public final class ImagePreprocessor {
+
+    private static volatile boolean opencvLoaded = false;
+
+    public static void ensureOpenCvLoaded() {
+        if (!opencvLoaded) {
+            synchronized (ImagePreprocessor.class) {
+                if (!opencvLoaded) {
+                    OpenCV.loadLocally();
+                    opencvLoaded = true;
+                }
+            }
+        }
+    }
+
+    /**
+     * Сохраняет цветное изображение, устраняя только реальный перекос сканирования (-5..+5 град.).
+     */
+    public BufferedImage process(BufferedImage source, boolean deskewEnabled, boolean binarize) {
+        ensureOpenCvLoaded();
+
+        Mat bgr = bufferedImageToMat(source);
+        Mat gray = new Mat();
+        if (bgr.channels() == 3) {
+            Imgproc.cvtColor(bgr, gray, Imgproc.COLOR_BGR2GRAY);
+        } else {
+            gray = bgr.clone();
+        }
+
+        double angle = 0.0;
+        if (deskewEnabled) {
+            angle = estimateSkewAngleProjection(gray);
+        }
+
+        Mat result = bgr;
+        if (Math.abs(angle) >= 0.10 && Math.abs(angle) <= 5.0) {
+            result = rotateImage(bgr, angle);
+        }
+
+        if (binarize) {
+            Mat grayForBin = new Mat();
+            if (result.channels() == 3) {
+                Imgproc.cvtColor(result, grayForBin, Imgproc.COLOR_BGR2GRAY);
+            } else {
+                grayForBin = result;
+            }
+            Mat binary = new Mat();
+            Imgproc.adaptiveThreshold(
+                    grayForBin,
+                    binary,
+                    255,
+                    Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                    Imgproc.THRESH_BINARY,
+                    31,
+                    12
+            );
+            result = binary;
+        }
+
+        return matToBufferedImage(result);
+    }
+
+    /**
+     * Оценка угла перекоса методом дисперсии горизонтальных проекций (в диапазоне -5..+5 градусов).
+     * При точном выравнивании строк текста сумма квадратов разностей соседних строк пикселей максимальна.
+     */
+    private double estimateSkewAngleProjection(Mat gray) {
+        // Уменьшаем изображение для быстрого и устойчивого поиска угла
+        double scale = Math.min(1.0, 1000.0 / Math.max(gray.cols(), gray.rows()));
+        Mat small = new Mat();
+        if (scale < 1.0) {
+            Imgproc.resize(gray, small, new org.opencv.core.Size(), scale, scale, Imgproc.INTER_AREA);
+        } else {
+            small = gray;
+        }
+
+        Mat binaryInv = new Mat();
+        Imgproc.threshold(small, binaryInv, 0, 255, Imgproc.THRESH_BINARY_INV | Imgproc.THRESH_OTSU);
+
+        // Проверяем, не пустая ли страница (меньше 0.2% чёрных пикселей)
+        int nonZero = Core.countNonZero(binaryInv);
+        if (nonZero < (small.rows() * small.cols() * 0.002)) {
+            return 0.0;
+        }
+
+        double bestAngle = 0.0;
+        double bestScore = -1.0;
+
+        // Грубый поиск с шагом 0.5 градуса от -5.0 до +5.0
+        for (double a = -5.0; a <= 5.0; a += 0.5) {
+            double score = computeProjectionScore(binaryInv, a);
+            if (score > bestScore) {
+                bestScore = score;
+                bestAngle = a;
+            }
+        }
+
+        // Точный поиск вокруг лучшего угла с шагом 0.1 градуса
+        double start = Math.max(-5.0, bestAngle - 0.5);
+        double end = Math.min(5.0, bestAngle + 0.5);
+        for (double a = start; a <= end; a += 0.1) {
+            double score = computeProjectionScore(binaryInv, a);
+            if (score > bestScore) {
+                bestScore = score;
+                bestAngle = a;
+            }
+        }
+
+        return bestAngle;
+    }
+
+    private double computeProjectionScore(Mat binaryInv, double angle) {
+        Mat rotated = (Math.abs(angle) < 1e-6) ? binaryInv : rotateImageBlackBg(binaryInv, angle);
+        Mat rowSums = new Mat();
+        Core.reduce(rotated, rowSums, 1, Core.REDUCE_SUM, CvType.CV_64F);
+
+        int rows = rowSums.rows();
+        double[] vals = new double[rows];
+        rowSums.get(0, 0, vals);
+
+        double score = 0.0;
+        for (int i = 1; i < rows; i++) {
+            double diff = vals[i] - vals[i - 1];
+            score += diff * diff;
+        }
+        return score;
+    }
+
+    private Mat rotateImage(Mat src, double angleDegrees) {
+        Point center = new Point(src.cols() / 2.0, src.rows() / 2.0);
+        Mat rotMat = Imgproc.getRotationMatrix2D(center, angleDegrees, 1.0);
+        Mat dst = new Mat();
+        Scalar bg = (src.channels() == 3) ? new Scalar(255, 255, 255) : new Scalar(255);
+        Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_CUBIC, Core.BORDER_CONSTANT, bg);
+        return dst;
+    }
+
+    private Mat rotateImageBlackBg(Mat src, double angleDegrees) {
+        Point center = new Point(src.cols() / 2.0, src.rows() / 2.0);
+        Mat rotMat = Imgproc.getRotationMatrix2D(center, angleDegrees, 1.0);
+        Mat dst = new Mat();
+        Imgproc.warpAffine(src, dst, rotMat, src.size(), Imgproc.INTER_NEAREST, Core.BORDER_CONSTANT, new Scalar(0));
+        return dst;
+    }
+
+    private static Mat bufferedImageToMat(BufferedImage bi) {
+        BufferedImage converted = new BufferedImage(bi.getWidth(), bi.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
+        converted.getGraphics().drawImage(bi, 0, 0, null);
+        byte[] data = ((DataBufferByte) converted.getRaster().getDataBuffer()).getData();
+        Mat mat = new Mat(converted.getHeight(), converted.getWidth(), CvType.CV_8UC3);
+        mat.put(0, 0, data);
+        return mat;
+    }
+
+    private static BufferedImage matToBufferedImage(Mat mat) {
+        int type = (mat.channels() == 1) ? BufferedImage.TYPE_BYTE_GRAY : BufferedImage.TYPE_3BYTE_BGR;
+        BufferedImage image = new BufferedImage(mat.cols(), mat.rows(), type);
+        byte[] data = ((DataBufferByte) image.getRaster().getDataBuffer()).getData();
+        mat.get(0, 0, data);
+        return image;
+    }
+}

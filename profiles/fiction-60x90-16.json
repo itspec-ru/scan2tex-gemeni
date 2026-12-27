@@ -1,0 +1,75 @@
+{
+  "profileId": "fiction-60x90-16",
+  "description": "Стандартная книжная вёрстка 60x90/16 (145x215 мм)",
+  "dpiReference": 300,
+  "pageGeometry": {
+    "trimWidthMm": 145.0,
+    "trimHeightMm": 215.0,
+    "marginsMm": {
+      "top": 18.0,
+      "bottom": 22.0,
+      "inner": 16.0,
+      "outer": 20.0
+    },
+    "mirrorMargins": true,
+    "firstPageRecto": true
+  },
+  "zonesMm": {
+    "runningHeader": {
+      "enabled": true,
+      "yMin": 8.0,
+      "yMax": 15.0,
+      "pageNumberPosition": "OUTER"
+    },
+    "runningFooter": {
+      "enabled": false,
+      "yMin": 200.0,
+      "yMax": 208.0,
+      "pageNumberPosition": "CENTER"
+    },
+    "footnoteArea": {
+      "separatorLineRequired": true,
+      "maxHeightMm": 70.0
+    }
+  },
+  "typography": {
+    "gridLinesPerPage": 38,
+    "baselineSkipPt": 12.5,
+    "firstLineIndentMm": 5.0,
+    "defaultLanguage": "ru",
+    "styles": {
+      "paragraph": {
+        "fontFamily": "PT Astra Serif",
+        "fontWeight": "normal",
+        "fontStyle": "normal",
+        "fontSizePt": 10.5,
+        "lineHeightPt": 12.5,
+        "autoDetect": false
+      },
+      "heading": {
+        "fontFamily": "PT Astra Serif",
+        "fontWeight": "bold",
+        "fontStyle": "normal",
+        "fontSizePt": 14.0,
+        "lineHeightPt": 16.0,
+        "autoDetect": false
+      },
+      "header": {
+        "fontFamily": "PT Astra Serif",
+        "fontWeight": "normal",
+        "fontStyle": "italic",
+        "fontSizePt": 8.5,
+        "lineHeightPt": 10.0,
+        "autoDetect": false
+      },
+      "footnote": {
+        "fontFamily": "PT Astra Serif",
+        "fontWeight": "normal",
+        "fontStyle": "normal",
+        "fontSizePt": 8.5,
+        "lineHeightPt": 10.0,
+        "autoDetect": false
+      }
+    }
+  }
+}

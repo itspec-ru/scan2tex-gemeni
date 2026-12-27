@@ -1,0 +1,39 @@
+# Maven build & local repository
+target/
+.m2/
+*.jar
+*.war
+*.ear
+*.class
+
+# AI agents local state & logs
+.agav/
+.agy/
+.gemini/
+
+# Working data, scans & generated pages
+work/
+*.pdf
+*.tif
+*.tiff
+*.png
+*.jpg
+*.jpeg
+*.traineddata
+
+# Backup & temporary files
+*.000
+*.001
+*.bak
+*.tmp
+*.swp
+*~
+.DS_Store
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
