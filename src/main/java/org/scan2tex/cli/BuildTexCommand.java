@@ -90,9 +90,7 @@ public class BuildTexCommand implements Callable<Integer> {
             }
         }
 
-        Path assetsSource = Files.isDirectory(workDir.resolve("01_straightened"))
-                ? workDir.resolve("01_straightened")
-                : workDir.resolve("01_preprocessed");
+        Path assetsSource = workDir.resolve("01_preprocessed");
         Path texProjectDir = workDir.resolve("04_tex_project");
 
         LuaLaTeXGenerator generator = new LuaLaTeXGenerator();
