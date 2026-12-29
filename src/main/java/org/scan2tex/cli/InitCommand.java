@@ -38,6 +38,7 @@ public class InitCommand implements Callable<Integer> {
         Files.createDirectories(workDir.resolve("03_pagexml_patched"));
         Files.createDirectories(workDir.resolve("04_tex_project/pages"));
         Files.createDirectories(workDir.resolve("04_tex_project/assets"));
+        Files.createDirectories(workDir.resolve("05_compare"));
         Files.createDirectories(workDir.resolve("debug_preproc"));
         Files.createDirectories(workDir.resolve("debug_lines"));
 

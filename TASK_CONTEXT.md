@@ -28,8 +28,12 @@
   * `OcrCommand` поддерживает оба шаблона имён (`page_XXXX_clean.png` и `page_XXXX.png`), автоматически выбирает `01_straightened` при наличии с откатом на `01_preprocessed`, а также корректно наследует `dpi` из `book-config.json` или `LayoutProfile`.
   * `TesseractOcrEngine` фильтрует вырожденные нулевые `baseline` и корректно обрабатывает пустые списки `imageRegions`.
   * `ConfigLoader` поддерживает fallback-поиск профилей в `profiles/<id>.json` и защищён от `null` в секции `typography` при вызове `resolveEffectiveProfile`.
+* **Сравнение PDF и сканов (`CompareCommand.java`, `PdfCompareService.java`, `org.scan2tex.core.compare`):**
+  * Выделен отдельный модульный пакет `org.scan2tex.core.compare` и отдельная CLI-подкоманда `compare` в `Scan2TexCli`.
+  * Опции подкоманды позволяют выбирать рабочую директорию (`-w/--work-dir`), путь к PDF (`--pdf`, по умолчанию `04_tex_project/main.pdf`), каталог сканов (`--scans-dir`, по умолчанию `01_straightened` с откатом на `01_preprocessed`), выходной каталог (`-o/--output`, по умолчанию `05_compare`), DPI рендера (`--dpi`), прозрачность наложения (`--alpha`) и диапазон страниц (`PageRangeOption`).
+  * Для каждой страницы: рендерит страницу PDF в PNG через Apache PDFBox, копирует/масштабирует соответствующий скан, формирует изображение наложения (скан + полупрозрачный/цветовой слой PDF для визуализации смещений) и генерирует HTML-отчёт (`index.html`) с тремя вариантами рядом (скан, рендер PDF, наложение).
 * **Инжест и инициализация (`InitCommand.java`, `PageIngestor.java`, `ImagePreprocessor.java`):**
-  * `InitCommand` сразу создаёт полную структуру рабочих подкаталогов (`01_images`, `01_preprocessed`, `01_straightened`, `02_pagexml_raw`, `patches`, `03_pagexml_patched`, `04_tex_project/{pages,assets}`, `debug_preproc`, `debug_lines`).
+  * `InitCommand` сразу создаёт полную структуру рабочих подкаталогов (`01_images`, `01_preprocessed`, `01_straightened`, `02_pagexml_raw`, `patches`, `03_pagexml_patched`, `04_tex_project/{pages,assets}`, `05_compare`, `debug_preproc`, `debug_lines`).
   * В `PageIngestor` порог допустимого отклонения размеров страницы при масштабировании ужесточён с $10\%$ до $3\%$ (`0.03`).
   * В `ImagePreprocessor` добавлен прямой путь чтения `TYPE_BYTE_GRAY` без лишней конвертации в BGR и разделена интерполяция при повороте (`INTER_CUBIC` для RGB, `INTER_LINEAR` для одноканальных изображений).
 
@@ -50,6 +54,7 @@ work/<book_id>/
 │   ├── main.tex
 │   ├── pages/page_XXXX.tex
 │   └── assets/               # Иллюстрации, скопированные из 01_preprocessed
+├── 05_compare/               # HTML-отчёт сравнения сканов и рендера main.pdf (index.html + изображения)
 ├── debug_preproc/            # Отладочные артефакты предобработки
 └── debug_lines/              # Отладочные артефакты сегментации строк
 ```

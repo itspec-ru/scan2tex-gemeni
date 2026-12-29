@@ -160,3 +160,29 @@ java -jar target/scan2tex-0.1.0-SNAPSHOT.jar patch -w work/my_book --pages 5-10
 Стр. 0006 -> применено правил: 1/1 | строк изменено: 1
 ```
 Если `применено правил: 0/1`, проверьте точный текст строки `<TextLine><TextEquiv><Unicode>...</Unicode></TextEquiv></TextLine>` в `02_pagexml_raw/page_XXXX.xml` и убедитесь, что выбран подходящий `match.mode` (`CONTAINS` вместо `EXACT` для фрагмента строки) и `"enabled": true`.
+
+---
+
+## Визуальное сравнение PDF и сканов (`compare`)
+
+После сборки `main.pdf` подкоманда `compare` переводит страницы PDF обратно в растр (PNG), сопоставляет их со сканами, строит изображение наложения и формирует HTML-отчёт (`<work-dir>/05_compare/index.html`) с тремя вариантами каждой страницы рядом:
+1. **Скан**;
+2. **PDF (растр)**;
+3. **Наложение (скан + PDF)** — совпадающий текст остаётся тёмным, элементы только со скана подсвечиваются красным, элементы только из PDF — синим.
+
+```bash
+# Сравнить 04_tex_project/main.pdf со сканами из 01_straightened (результат в 05_compare/index.html)
+java -jar target/scan2tex-0.1.0-SNAPSHOT.jar compare -w work/my_book
+
+# Сравнить только страницы 1-10 с исходными сканами из 01_images при 200 DPI
+java -jar target/scan2tex-0.1.0-SNAPSHOT.jar compare -w work/my_book --scans-dir work/my_book/01_images --pages 1-10 --dpi 200
+```
+
+Основные опции `compare`:
+- `-w, --work-dir` — корневая директория книги;
+- `--pdf` — путь к PDF (по умолчанию `<work-dir>/04_tex_project/main.pdf`);
+- `--scans-dir` — папка со сканами (`page_XXXX_clean.png` / `page_XXXX.png`, по умолчанию `01_straightened`, иначе `01_preprocessed`);
+- `-o, --output` — папка для HTML-отчёта и изображений (по умолчанию `<work-dir>/05_compare`);
+- `--dpi` — разрешение рендера PDF (по умолчанию из `book-config.json` или `300`);
+- `--alpha` — интенсивность слоя PDF на наложении (`0.1..1.0`, по умолчанию `0.75`);
+- `-p, --pages` — диапазон страниц (например, `1-10,15`).
