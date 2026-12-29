@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 
 @Command(
         name = "patch",
-        description = "Применяет patches.json к PAGE XML из 02_pagexml_raw и пишет результат в 03_pagexml_patched"
+        description = "Применяет постраничные патчи (patches/page_XXXX.json) к PAGE XML из 02_pagexml_raw и пишет результат в 03_pagexml_patched"
 )
 public class PatchCommand implements Callable<Integer> {
 
@@ -33,7 +33,7 @@ public class PatchCommand implements Callable<Integer> {
     @Option(names = {"--profiles-dir"}, defaultValue = "profiles", description = "Директория с профилями вёрстки")
     private Path profilesDir;
 
-    @Option(names = {"--patches"}, description = "Путь к patches.json (по умолчанию <work-dir>/patches.json)")
+    @Option(names = {"--patches"}, description = "Путь к папке с постраничными патчами (по умолчанию <work-dir>/patches) или к единому JSON-файлу")
     private Path patchesPath;
 
     @Mixin
@@ -53,8 +53,10 @@ public class PatchCommand implements Callable<Integer> {
         LayoutProfile base = ConfigLoader.loadProfile(profilesDir, cfg.profileId());
         LayoutProfile profile = ConfigLoader.resolveEffectiveProfile(base, cfg);
 
-        Path patchFilePath = patchesPath != null ? patchesPath : workDir.resolve("patches.json");
-        PatchFile patchFile = ConfigLoader.loadPatchFile(patchFilePath);
+        Path patchesSource = patchesPath != null ? patchesPath : workDir.resolve("patches");
+        PatchFile singlePatchFile = Files.isRegularFile(patchesSource)
+                ? ConfigLoader.loadPatchFile(patchesSource)
+                : null;
 
         int maxPage = 0;
         try (Stream<Path> files = Files.list(rawDir)) {
@@ -78,6 +80,9 @@ public class PatchCommand implements Callable<Integer> {
                 continue;
             }
             PageDocument doc = PageXmlMapper.read(srcXml);
+            PatchFile patchFile = singlePatchFile != null
+                    ? singlePatchFile
+                    : ConfigLoader.loadPatchFile(ConfigLoader.pagePatchPath(patchesSource, pageNum));
             PatchApplier.PatchStats stats = applier.apply(pageNum, doc, profile, patchFile);
             Path dstXml = patchedDir.resolve(String.format("page_%04d.xml", pageNum));
             PageXmlMapper.write(doc, dstXml);

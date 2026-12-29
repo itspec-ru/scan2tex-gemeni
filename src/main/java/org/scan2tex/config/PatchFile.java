@@ -6,8 +6,13 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record PatchFile(
         String version,
+        int page,
+        boolean manualEdit,
         List<PatchRule> rules
 ) {
+    public PatchFile(String version, List<PatchRule> rules) {
+        this(version, 0, false, rules);
+    }
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record PatchRule(
             String id,

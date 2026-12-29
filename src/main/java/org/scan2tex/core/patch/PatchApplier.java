@@ -32,7 +32,7 @@ public final class PatchApplier {
         int linesModified = 0;
 
         for (PatchFile.PatchRule rule : patchFile.rules()) {
-            if (rule == null || !rule.enabled() || rule.page() != pageNum) {
+            if (rule == null || !rule.enabled() || (rule.page() > 0 && rule.page() != pageNum)) {
                 continue;
             }
             evaluated++;
@@ -51,14 +51,14 @@ public final class PatchApplier {
                         for (PageDocument.TextLine line : region.getTextLines()) {
                             String current = line.getTextEquiv();
                             if (matchesCondition(current, rule.match())) {
-                                line.setTextEquiv(rule.replacement());
+                                line.setTextEquiv(applyReplacement(current, rule));
                                 line.getWords().clear();
                                 linesModified++;
                                 ruleMatchedAny = true;
                             }
                         }
                     } else if (matchesCondition(region.getTextEquiv(), rule.match())) {
-                        region.setTextEquiv(rule.replacement());
+                        region.setTextEquiv(applyReplacement(region.getTextEquiv(), rule));
                         ruleMatchedAny = true;
                     }
                 }
@@ -106,6 +106,27 @@ public final class PatchApplier {
         double union = actual.width() * actual.height()
                 + targetMm.width() * targetMm.height() - inter;
         return union > 0 && inter / union >= 0.5;
+    }
+
+    private static String applyReplacement(String current, PatchFile.PatchRule rule) {
+        PatchFile.MatchCondition match = rule.match();
+        if (match == null || current == null) {
+            return rule.replacement();
+        }
+        PatchFile.MatchMode mode = match.mode() == null ? PatchFile.MatchMode.EXACT : match.mode();
+        String expected = match.expectedOcrText();
+        if (mode == PatchFile.MatchMode.CONTAINS && expected != null && !expected.isEmpty()) {
+            if (current.contains(expected)) {
+                return current.replace(expected, rule.replacement());
+            }
+            String normExpected = normalize(expected);
+            if (!normExpected.isEmpty() && current.contains(normExpected)) {
+                return current.replace(normExpected, rule.replacement());
+            }
+        } else if (mode == PatchFile.MatchMode.REGEX && expected != null && !expected.isEmpty()) {
+            return Pattern.compile(expected, Pattern.DOTALL).matcher(current).replaceAll(rule.replacement());
+        }
+        return rule.replacement();
     }
 
     private static String normalize(String s) {

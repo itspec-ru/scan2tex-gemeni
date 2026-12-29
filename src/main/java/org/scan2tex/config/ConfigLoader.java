@@ -37,13 +37,38 @@ public final class ConfigLoader {
 
     public static PatchFile loadPatchFile(Path patchPath) throws IOException {
         if (!Files.exists(patchPath)) {
-            return new PatchFile("1.0", java.util.List.of());
+            return new PatchFile("1.0", 0, false, java.util.List.of());
         }
         return MAPPER.readValue(patchPath.toFile(), PatchFile.class);
     }
 
     public static void savePatchFile(Path patchPath, PatchFile patchFile) throws IOException {
+        if (patchPath.getParent() != null) {
+            Files.createDirectories(patchPath.getParent());
+        }
         MAPPER.writeValue(patchPath.toFile(), patchFile);
+    }
+
+    public static Path pagePatchPath(Path patchesDir, int pageNum) {
+        return patchesDir.resolve(String.format("page_%04d.json", pageNum));
+    }
+
+    /**
+     * Создаёт или перезаписывает постраничный файл патчей после OCR.
+     * Если файл уже существует и содержит manualEdit=true, он не перезаписывается.
+     *
+     * @return true, если файл создан или перезаписан; false, если сохранён из-за manualEdit=true
+     */
+    public static boolean syncPagePatchAfterOcr(Path patchesDir, int pageNum) throws IOException {
+        Path pagePatch = pagePatchPath(patchesDir, pageNum);
+        if (Files.exists(pagePatch)) {
+            PatchFile existing = loadPatchFile(pagePatch);
+            if (existing.manualEdit()) {
+                return false;
+            }
+        }
+        savePatchFile(pagePatch, new PatchFile("1.0", pageNum, false, java.util.List.of()));
+        return true;
     }
 
     public static LayoutProfile resolveEffectiveProfile(LayoutProfile baseProfile, BookConfig bookConfig) {

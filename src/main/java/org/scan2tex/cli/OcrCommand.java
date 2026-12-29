@@ -33,6 +33,9 @@ public class OcrCommand implements Callable<Integer> {
     @Option(names = {"--meta-dir"}, description = "Папка с page_XXXX_meta.json (по умолчанию 01_preprocessed)")
     private Path metaDir;
 
+    @Option(names = {"--patches-dir"}, description = "Папка для постраничных файлов патчей (по умолчанию <work-dir>/patches)")
+    private Path patchesDir;
+
     @Option(names = {"--tessdata"}, description = "Папка tessdata (иначе TESSDATA_PREFIX или системные пути)")
     private Path tessdata;
 
@@ -53,6 +56,7 @@ public class OcrCommand implements Callable<Integer> {
         Path in = inputDir;
         Path out = outputDir;
         Path meta = metaDir;
+        Path patches = patchesDir;
         BookConfig cfg = null;
         LayoutProfile profile = null;
 
@@ -77,6 +81,9 @@ public class OcrCommand implements Callable<Integer> {
             if (meta == null) {
                 meta = workDir.resolve("01_preprocessed");
             }
+            if (patches == null) {
+                patches = workDir.resolve("patches");
+            }
         }
 
         if (in == null) {
@@ -85,6 +92,9 @@ public class OcrCommand implements Callable<Integer> {
         }
         if (out == null) {
             out = Path.of("work", "02_pagexml_raw");
+        }
+        if (patches == null && out.getParent() != null) {
+            patches = out.getParent().resolve("patches");
         }
         if (!Files.isDirectory(in)) {
             System.err.println("Ошибка: папка не найдена: " + in);
@@ -125,10 +135,15 @@ public class OcrCommand implements Callable<Integer> {
                 }
                 Path xml = out.resolve(String.format("page_%04d.xml", p));
                 TesseractOcrEngine.OcrResult r = engine.recognizePage(p, img, meta, xml);
+                String patchStatus = "";
+                if (patches != null) {
+                    boolean updated = ConfigLoader.syncPagePatchAfterOcr(patches, p);
+                    patchStatus = updated ? " | patch: обновлён" : " | patch: сохранён (manualEdit)";
+                }
                 System.out.printf(
-                        "Стр. %04d -> img=%d text=%d | строк: %d | слов: %d | глифов: %d | conf: %.1f%%%n",
+                        "Стр. %04d -> img=%d text=%d | строк: %d | слов: %d | глифов: %d | conf: %.1f%%%s%n",
                         r.pageNum(), r.imageRegions(), r.textRegions(),
-                        r.lines(), r.words(), r.glyphs(), r.avgConfidence());
+                        r.lines(), r.words(), r.glyphs(), r.avgConfidence(), patchStatus);
             }
         }
         return 0;

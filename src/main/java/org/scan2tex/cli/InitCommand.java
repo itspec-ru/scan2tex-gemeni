@@ -2,18 +2,17 @@ package org.scan2tex.cli;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import org.scan2tex.config.BookConfig;
 import org.scan2tex.config.ConfigLoader;
-import org.scan2tex.config.PatchFile;
+import org.scan2tex.config.LayoutProfile;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
 @Command(
         name = "init",
-        description = "Создаёт рабочую директорию книги, шаблон book-config.json и patches.json."
+        description = "Создаёт рабочую директорию книги, шаблон book-config.json и структуру каталогов."
 )
 public class InitCommand implements Callable<Integer> {
 
@@ -35,6 +34,7 @@ public class InitCommand implements Callable<Integer> {
         Files.createDirectories(workDir.resolve("01_preprocessed"));
         Files.createDirectories(workDir.resolve("01_straightened"));
         Files.createDirectories(workDir.resolve("02_pagexml_raw"));
+        Files.createDirectories(workDir.resolve("patches"));
         Files.createDirectories(workDir.resolve("03_pagexml_patched"));
         Files.createDirectories(workDir.resolve("04_tex_project/pages"));
         Files.createDirectories(workDir.resolve("04_tex_project/assets"));
@@ -58,14 +58,9 @@ public class InitCommand implements Callable<Integer> {
         Path configPath = workDir.resolve("book-config.json");
         ConfigLoader.saveBookConfig(configPath, config);
 
-        Path patchesPath = workDir.resolve("patches.json");
-        if (!Files.exists(patchesPath)) {
-            ConfigLoader.savePatchFile(patchesPath, new PatchFile("1.0", List.of()));
-        }
-
         System.out.println("Рабочая директория инициализирована: " + workDir.toAbsolutePath());
         System.out.println("Конфигурация сохранена в: " + configPath.toAbsolutePath());
-        System.out.println("Файл патчей создан: " + patchesPath.toAbsolutePath());
+        System.out.println("Каталог постраничных патчей создан: " + workDir.resolve("patches").toAbsolutePath());
         return 0;
     }
 }
