@@ -7,9 +7,9 @@ target/
 *.class
 
 # AI agents local state & logs
-.agav/
-.agy/
-.gemini/
+#.agav/
+#.agy/
+#.gemini/
 
 # Working data, scans & generated pages
 work/

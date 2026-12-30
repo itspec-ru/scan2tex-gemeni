@@ -84,8 +84,10 @@ public final class ConfigLoader {
         LayoutProfile.Typography tp = baseProfile.typography();
         LayoutProfile.Typography updated = tp != null
                 ? new LayoutProfile.Typography(tp.gridLinesPerPage(), tp.baselineSkipPt(),
-                        tp.firstLineIndentMm(), tp.defaultLanguage(), Map.copyOf(merged))
-                : new LayoutProfile.Typography(0, 12.5, 5.0, "ru", Map.copyOf(merged));
+                        tp.firstLineIndentMm(), tp.defaultLanguage(), Map.copyOf(merged),
+                        tp.tracking(), tp.alignment(), tp.alignScope())
+                : new LayoutProfile.Typography(0, 12.5, 5.0, "ru", Map.copyOf(merged),
+                        null, null, null);
 
         return new LayoutProfile(baseProfile.profileId(), baseProfile.description(),
                 baseProfile.dpiReference(), baseProfile.pageGeometry(), baseProfile.zonesMm(), updated);

@@ -4,10 +4,13 @@ import org.apache.commons.text.similarity.LevenshteinDistance;
 import org.scan2tex.config.LayoutProfile;
 import org.scan2tex.config.PatchFile;
 import org.scan2tex.core.pagexml.PageDocument;
+import org.scan2tex.core.pagexml.RegionAttributes;
 import org.scan2tex.util.GeometryUtils;
 
 import java.awt.Rectangle;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 public final class PatchApplier {
@@ -46,6 +49,11 @@ public final class PatchApplier {
                     continue;
                 }
 
+                boolean hasStyleUpdates = rule.tracking() != null
+                        || rule.alignment() != null
+                        || rule.alignScope() != null;
+                boolean regionMatched = false;
+
                 if (rule.replacement() != null) {
                     if (!region.getTextLines().isEmpty()) {
                         for (PageDocument.TextLine line : region.getTextLines()) {
@@ -54,13 +62,24 @@ public final class PatchApplier {
                                 line.setTextEquiv(applyReplacement(current, rule));
                                 line.getWords().clear();
                                 linesModified++;
+                                regionMatched = true;
                                 ruleMatchedAny = true;
                             }
                         }
                     } else if (matchesCondition(region.getTextEquiv(), rule.match())) {
                         region.setTextEquiv(applyReplacement(region.getTextEquiv(), rule));
+                        regionMatched = true;
                         ruleMatchedAny = true;
                     }
+                } else if (hasStyleUpdates) {
+                    regionMatched = matchesRegionTextOrUnconditional(region, rule.match());
+                    if (regionMatched) {
+                        ruleMatchedAny = true;
+                    }
+                }
+
+                if (regionMatched && hasStyleUpdates) {
+                    applyStyleOverrides(region, rule);
                 }
             }
 
@@ -150,5 +169,36 @@ public final class PatchApplier {
             return LEVENSHTEIN.apply(actual, expected) <= match.maxLevenshteinDistance();
         }
         return false;
+    }
+
+    private static boolean matchesRegionTextOrUnconditional(PageDocument.Region region, PatchFile.MatchCondition match) {
+        if (match == null || match.expectedOcrText() == null || match.expectedOcrText().isBlank()) {
+            return true;
+        }
+        if (!region.getTextLines().isEmpty()) {
+            for (PageDocument.TextLine line : region.getTextLines()) {
+                if (matchesCondition(line.getTextEquiv(), match)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return matchesCondition(region.getTextEquiv(), match);
+    }
+
+    private static void applyStyleOverrides(PageDocument.Region region, PatchFile.PatchRule rule) {
+        Map<String, String> updates = new LinkedHashMap<>();
+        if (rule.tracking() != null) {
+            updates.put(RegionAttributes.KEY_TRACKING, Double.toString(rule.tracking()));
+        }
+        if (rule.alignment() != null) {
+            updates.put(RegionAttributes.KEY_ALIGNMENT, rule.alignment().toValue());
+        }
+        if (rule.alignScope() != null) {
+            updates.put(RegionAttributes.KEY_ALIGN_SCOPE, rule.alignScope().toValue());
+        }
+        if (!updates.isEmpty()) {
+            region.setCustomAttributes(RegionAttributes.merge(region.getCustomAttributes(), updates));
+        }
     }
 }

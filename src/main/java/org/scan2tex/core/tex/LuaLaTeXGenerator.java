@@ -4,6 +4,7 @@ import org.scan2tex.config.BookConfig;
 import org.scan2tex.config.LayoutProfile;
 import org.scan2tex.core.pagexml.PageDocument;
 import org.scan2tex.core.pagexml.PageRegionType;
+import org.scan2tex.core.pagexml.RegionAttributes;
 
 import java.awt.Rectangle;
 import java.io.IOException;
@@ -136,17 +137,51 @@ public final class LuaLaTeXGenerator {
                     default -> "";
                 };
 
-                StringBuilder body = new StringBuilder();
-                for (int i = 0; i < lines.size(); i++) {
-                    if (i > 0) body.append("\\\\");
-                    body.append(escapeLatex(lines.get(i)));
+                Double tracking = resolveTracking(region, profile, subType);
+                LayoutProfile.TextAlign alignment = resolveAlignment(
+                        region, profile, subType, LayoutProfile.TextAlign.LEFT);
+                LayoutProfile.AlignScope alignScope = resolveAlignScope(
+                        region, profile, subType, LayoutProfile.AlignScope.REGION);
+
+                double effectiveX = xMm;
+                double effectiveW = wMm + 0.5;
+                if (alignScope == LayoutProfile.AlignScope.PAGE) {
+                    effectiveX = pageLeftMarginMm(geom, entry.pageNum());
+                    effectiveW = pageTextWidthMm(geom);
                 }
 
+                String tikzAlign = switch (alignment) {
+                    case LEFT -> "left";
+                    case CENTER -> "center";
+                    case RIGHT -> "right";
+                    case JUSTIFY -> "justify";
+                };
+
+                StringBuilder body = new StringBuilder();
+                for (int i = 0; i < lines.size(); i++) {
+                    String lineText = lines.get(i);
+                    boolean isLast = (i == lines.size() - 1);
+                    if (alignment == LayoutProfile.TextAlign.JUSTIFY) {
+                        boolean singleWord = lineText.indexOf(' ') < 0 && lineText.codePointCount(0, lineText.length()) > 1;
+                        if (singleWord) {
+                            body.append(stretchWordToLineWidth(lineText));
+                            if (!isLast) body.append("\\\\");
+                        } else {
+                            body.append(escapeLatex(lineText));
+                            if (!isLast) body.append("\\linebreak ");
+                        }
+                    } else {
+                        if (i > 0) body.append("\\\\");
+                        body.append(escapeLatex(lineText));
+                    }
+                }
+
+                String trackingCmd = formatTrackingCmd(tracking);
                 sb.append(String.format(Locale.ROOT,
-                        "    \\node[anchor=north west,inner sep=0pt,text width=%.2fmm,align=left] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
-                                + "      {\\setlength{\\parindent}{0pt}\\fontsize{%.1fpt}{%.1fpt}\\selectfont %s%s}%%%n"
+                        "    \\node[anchor=north west,inner sep=0pt,text width=%.2fmm,align=%s] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
+                                + "      {\\setlength{\\parindent}{0pt}\\fontsize{%.1fpt}{%.1fpt}\\selectfont %s%s%s}%%%n"
                                 + "    };%n",
-                        wMm + 0.5, xMm, yMm, fontSizePt, lineHeightPt, style, body));
+                        effectiveW, tikzAlign, effectiveX, yMm, fontSizePt, lineHeightPt, trackingCmd, style, body));
             }
         }
 
@@ -209,27 +244,77 @@ public final class LuaLaTeXGenerator {
 
             String subType = normSubType(region.getSubType());
             String joined = joinLinesForBook(lines);
+            Double tracking = resolveTracking(region, profile, subType);
+            String trackingCmd = formatTrackingCmd(tracking);
 
+            LayoutProfile.TextAlign patchAlign = RegionAttributes.getAlignment(region.getCustomAttributes());
+            LayoutProfile.TextAlign defaultBookAlign = ("heading".equals(subType) || "header".equals(subType))
+                    ? LayoutProfile.TextAlign.CENTER
+                    : LayoutProfile.TextAlign.JUSTIFY;
+            LayoutProfile.TextAlign alignment;
+            if (patchAlign != null) {
+                alignment = patchAlign;
+            } else if (!"footnote".equals(subType) && looksCentered(region, doc, lines)) {
+                alignment = LayoutProfile.TextAlign.CENTER;
+            } else {
+                alignment = resolveAlignment(region, profile, subType, defaultBookAlign);
+            }
+
+            LayoutProfile.AlignScope alignScope = resolveAlignScope(
+                    region, profile, subType, LayoutProfile.AlignScope.PAGE);
+
+            String alignCmd = switch (alignment) {
+                case LEFT -> "\\raggedright ";
+                case CENTER -> "\\centering ";
+                case RIGHT -> "\\raggedleft ";
+                case JUSTIFY -> "";
+            };
+
+            StringBuilder inner = new StringBuilder();
             if ("heading".equals(subType)) {
-                sb.append("{\\centering\\bfseries\\large ")
-                  .append(escapeLatex(joined)).append("\\par}\\medskip\n\n");
+                inner.append("{").append(alignCmd).append(trackingCmd).append("\\bfseries\\large ")
+                     .append(escapeLatex(joined)).append("\\par}");
                 prevWasHeading = true;
             } else if ("header".equals(subType)) {
-                sb.append("{\\centering\\itshape\\small ")
-                  .append(escapeLatex(joined)).append("\\par}\\smallskip\n\n");
+                inner.append("{").append(alignCmd).append(trackingCmd).append("\\itshape\\small ")
+                     .append(escapeLatex(joined)).append("\\par}");
                 prevWasHeading = false;
             } else if ("footnote".equals(subType)) {
-                sb.append("{\\footnotesize ")
-                  .append(escapeLatex(joined)).append("\\par}\\smallskip\n\n");
+                inner.append("{").append(alignCmd).append(trackingCmd).append("\\footnotesize ")
+                     .append(escapeLatex(joined)).append("\\par}");
                 prevWasHeading = false;
-            } else if (looksCentered(region, doc, lines)) {
-                sb.append("{\\centering ")
-                  .append(escapeLatex(joined)).append("\\par}\\medskip\n\n");
-                prevWasHeading = true;
+            } else if (alignment != LayoutProfile.TextAlign.JUSTIFY || !trackingCmd.isEmpty()) {
+                inner.append("{").append(alignCmd).append(trackingCmd);
+                if (prevWasHeading && alignment == LayoutProfile.TextAlign.JUSTIFY) {
+                    inner.append("\\noindent ");
+                }
+                inner.append(escapeLatex(joined)).append("\\par}");
+                prevWasHeading = (alignment == LayoutProfile.TextAlign.CENTER);
             } else {
-                if (prevWasHeading) sb.append("\\noindent ");
-                sb.append(escapeLatex(joined)).append("\\par\n\n");
+                if (prevWasHeading) inner.append("\\noindent ");
+                inner.append(escapeLatex(joined)).append("\\par");
                 prevWasHeading = false;
+            }
+
+            if (alignScope == LayoutProfile.AlignScope.REGION) {
+                LayoutProfile.PageGeometry geom = profile != null ? profile.pageGeometry() : null;
+                double trimW = geom != null ? geom.trimWidthMm() : 145.0;
+                double pageTextW = pageTextWidthMm(geom);
+                Rectangle box = region.getCoords().toBoundingBox();
+                int imgW = Math.max(1, doc.getImageWidth());
+                double regionW = clamp((double) box.width * trimW / imgW, 10.0, pageTextW);
+                sb.append(String.format(Locale.ROOT,
+                        "\\noindent\\begin{minipage}[t]{%.2fmm}%s\\end{minipage}\\par\\medskip%n%n",
+                        regionW, inner));
+            } else {
+                sb.append(inner);
+                if ("heading".equals(subType) || alignment == LayoutProfile.TextAlign.CENTER) {
+                    sb.append("\\medskip\n\n");
+                } else if ("header".equals(subType) || "footnote".equals(subType)) {
+                    sb.append("\\smallskip\n\n");
+                } else {
+                    sb.append("\n\n");
+                }
             }
         }
 
@@ -396,15 +481,96 @@ public final class LuaLaTeXGenerator {
         return out;
     }
 
-    private static String extractImageFile(String customAttributes) {
-        if (customAttributes == null || customAttributes.isBlank()) return null;
-        for (String part : customAttributes.split(";")) {
-            String trimmed = part.trim();
-            if (trimmed.startsWith("imageFile=")) {
-                return trimmed.substring("imageFile=".length()).trim();
+    private static String stretchWordToLineWidth(String word) {
+        StringBuilder sb = new StringBuilder("\\hbox to \\linewidth{");
+        for (int i = 0; i < word.length(); ) {
+            int cp = word.codePointAt(i);
+            if (i > 0) {
+                sb.append("\\hfil ");
             }
+            sb.append(escapeLatex(new String(Character.toChars(cp))));
+            i += Character.charCount(cp);
         }
-        return null;
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private static String extractImageFile(String customAttributes) {
+        return RegionAttributes.parse(customAttributes).get(RegionAttributes.KEY_IMAGE_FILE);
+    }
+
+    private static Double resolveTracking(PageDocument.Region region, LayoutProfile profile, String subType) {
+        Double fromPatch = RegionAttributes.getTracking(region.getCustomAttributes());
+        if (fromPatch != null) return fromPatch;
+        LayoutProfile.TextStyle style = resolveTextStyle(profile, subType);
+        if (style != null && style.tracking() != null) return style.tracking();
+        if (profile != null && profile.typography() != null && profile.typography().tracking() != null) {
+            return profile.typography().tracking();
+        }
+        return 0.0;
+    }
+
+    private static LayoutProfile.TextAlign resolveAlignment(
+            PageDocument.Region region,
+            LayoutProfile profile,
+            String subType,
+            LayoutProfile.TextAlign fallback
+    ) {
+        LayoutProfile.TextAlign fromPatch = RegionAttributes.getAlignment(region.getCustomAttributes());
+        if (fromPatch != null) return fromPatch;
+        LayoutProfile.TextStyle style = resolveTextStyle(profile, subType);
+        if (style != null && style.alignment() != null) return style.alignment();
+        if (profile != null && profile.typography() != null && profile.typography().alignment() != null) {
+            return profile.typography().alignment();
+        }
+        return fallback;
+    }
+
+    private static LayoutProfile.AlignScope resolveAlignScope(
+            PageDocument.Region region,
+            LayoutProfile profile,
+            String subType,
+            LayoutProfile.AlignScope fallback
+    ) {
+        LayoutProfile.AlignScope fromPatch = RegionAttributes.getAlignScope(region.getCustomAttributes());
+        if (fromPatch != null) return fromPatch;
+        LayoutProfile.TextStyle style = resolveTextStyle(profile, subType);
+        if (style != null && style.alignScope() != null) return style.alignScope();
+        if (profile != null && profile.typography() != null && profile.typography().alignScope() != null) {
+            return profile.typography().alignScope();
+        }
+        return fallback;
+    }
+
+    private static LayoutProfile.TextStyle resolveTextStyle(LayoutProfile profile, String subType) {
+        if (profile == null || profile.typography() == null || profile.typography().styles() == null) {
+            return null;
+        }
+        String key = (subType == null || subType.isBlank()) ? "paragraph" : subType;
+        LayoutProfile.TextStyle style = profile.typography().styles().get(key);
+        return style != null ? style : profile.typography().styles().get("paragraph");
+    }
+
+    private static String formatTrackingCmd(Double tracking) {
+        if (tracking == null || Math.abs(tracking) <= 0.01) {
+            return "";
+        }
+        return String.format(Locale.ROOT, "\\addfontfeature{LetterSpace=%.2f} ", tracking / 10.0);
+    }
+
+    private static double pageLeftMarginMm(LayoutProfile.PageGeometry geom, int pageNum) {
+        if (geom == null || geom.marginsMm() == null) return 16.0;
+        if (geom.mirrorMargins() && pageNum % 2 == 0) {
+            return geom.marginsMm().outer();
+        }
+        return geom.marginsMm().inner();
+    }
+
+    private static double pageTextWidthMm(LayoutProfile.PageGeometry geom) {
+        double trimW = geom != null ? geom.trimWidthMm() : 145.0;
+        double inner = (geom != null && geom.marginsMm() != null) ? geom.marginsMm().inner() : 16.0;
+        double outer = (geom != null && geom.marginsMm() != null) ? geom.marginsMm().outer() : 20.0;
+        return Math.max(10.0, trimW - inner - outer);
     }
 
     private static String sanitizeAssetFileName(String raw) {

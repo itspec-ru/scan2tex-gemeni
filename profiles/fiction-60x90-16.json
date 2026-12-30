@@ -37,6 +37,7 @@
     "baselineSkipPt": 12.5,
     "firstLineIndentMm": 5.0,
     "defaultLanguage": "ru",
+    "tracking": 0.0,
     "styles": {
       "paragraph": {
         "fontFamily": "PT Astra Serif",
@@ -44,7 +45,8 @@
         "fontStyle": "normal",
         "fontSizePt": 10.5,
         "lineHeightPt": 12.5,
-        "autoDetect": false
+        "autoDetect": false,
+        "tracking": 0.0
       },
       "heading": {
         "fontFamily": "PT Astra Serif",
@@ -52,7 +54,8 @@
         "fontStyle": "normal",
         "fontSizePt": 14.0,
         "lineHeightPt": 16.0,
-        "autoDetect": false
+        "autoDetect": false,
+        "tracking": 0.0
       },
       "header": {
         "fontFamily": "PT Astra Serif",
@@ -60,7 +63,8 @@
         "fontStyle": "italic",
         "fontSizePt": 8.5,
         "lineHeightPt": 10.0,
-        "autoDetect": false
+        "autoDetect": false,
+        "tracking": 0.0
       },
       "footnote": {
         "fontFamily": "PT Astra Serif",
@@ -68,7 +72,8 @@
         "fontStyle": "normal",
         "fontSizePt": 8.5,
         "lineHeightPt": 10.0,
-        "autoDetect": false
+        "autoDetect": false,
+        "tracking": 0.0
       }
     }
   }

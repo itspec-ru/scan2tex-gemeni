@@ -22,8 +22,24 @@ public record PatchFile(
             MatchCondition match,
             String replacement,
             boolean enabled,
-            String comment
-    ) {}
+            String comment,
+            Double tracking,
+            LayoutProfile.TextAlign alignment,
+            LayoutProfile.AlignScope alignScope
+    ) {
+        public PatchRule(
+                String id,
+                int page,
+                String regionType,
+                BoundingBoxMm boundingBoxMm,
+                MatchCondition match,
+                String replacement,
+                boolean enabled,
+                String comment
+        ) {
+            this(id, page, regionType, boundingBoxMm, match, replacement, enabled, comment, null, null, null);
+        }
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record BoundingBoxMm(
