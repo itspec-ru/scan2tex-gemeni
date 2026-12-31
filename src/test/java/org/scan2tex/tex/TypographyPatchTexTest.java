@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -124,7 +125,12 @@ class TypographyPatchTexTest {
         assertTrue(layoutTex.contains("text width=109.00mm,align=justify"), layoutTex);
         assertTrue(layoutTex.contains("xshift=16.00mm"), layoutTex);
         assertTrue(layoutTex.contains("\\addfontfeature{LetterSpace=3.00}"), layoutTex);
-        assertTrue(layoutTex.contains("Первая строка\\linebreak вторая строка."), layoutTex);
+        assertTrue(layoutTex.contains("Первая строка вторая строка."), layoutTex);
+        assertFalse(layoutTex.contains("\\linebreak"), layoutTex);
+        if (profile.typography() != null && profile.typography().firstLineIndentMm() > 0) {
+            assertTrue(layoutTex.contains("\\setlength{\\parindent}{"), layoutTex);
+            assertTrue(layoutTex.contains("\\par}"), layoutTex);
+        }
 
         // Однословные строки при JUSTIFY растягиваются на ширину области через \hbox to \linewidth
         PageDocument.Region titleBlock = new PageDocument.Region();

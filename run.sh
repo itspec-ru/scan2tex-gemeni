@@ -2,6 +2,9 @@ JAR=target/scan2tex-0.1.0-SNAPSHOT.jar
 WORK=work/mybook
 SRC=work/source/book-vol1.pdf
 
+
+mvn -DskipTests package
+
 # 1. Инициализация
 java -jar $JAR init -w $WORK -i $SRC -p fiction-60x90-16 -l rus
 

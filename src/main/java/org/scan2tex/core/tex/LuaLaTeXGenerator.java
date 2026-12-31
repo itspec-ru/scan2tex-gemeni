@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -89,6 +90,9 @@ public final class LuaLaTeXGenerator {
         LayoutProfile.PageGeometry geom = profile != null ? profile.pageGeometry() : null;
         double trimW = geom != null ? geom.trimWidthMm() : 145.0;
         double trimH = geom != null ? geom.trimHeightMm() : 215.0;
+        double firstLineIndentMm = (profile != null && profile.typography() != null
+                && profile.typography().firstLineIndentMm() > 0)
+                ? profile.typography().firstLineIndentMm() : 5.0;
 
         int imgW = Math.max(1, doc.getImageWidth());
         int imgH = Math.max(1, doc.getImageHeight());
@@ -166,31 +170,22 @@ public final class LuaLaTeXGenerator {
                     case JUSTIFY -> "justify";
                 };
 
-                StringBuilder body = new StringBuilder();
-                for (int i = 0; i < lines.size(); i++) {
-                    String lineText = lines.get(i);
-                    boolean isLast = (i == lines.size() - 1);
-                    if (alignment == LayoutProfile.TextAlign.JUSTIFY) {
-                        boolean singleWord = lineText.indexOf(' ') < 0 && lineText.codePointCount(0, lineText.length()) > 1;
-                        if (singleWord) {
-                            body.append(stretchWordToLineWidth(lineText));
-                            if (!isLast) body.append("\\\\");
-                        } else {
-                            body.append(escapeLatex(lineText));
-                            if (!isLast) body.append("\\linebreak ");
-                        }
-                    } else {
-                        if (i > 0) body.append("\\\\");
-                        body.append(escapeLatex(lineText));
-                    }
-                }
-
                 String trackingCmd = formatTrackingCmd(tracking);
+                boolean explicitIndentUsed = alignment == LayoutProfile.TextAlign.JUSTIFY
+                        && !"heading".equals(subType)
+                        && !"header".equals(subType)
+                        && !isStretchedWordBlock(lines)
+                        && firstLineIndentMm > 0;
+                double effectiveIndentMm = explicitIndentUsed ? firstLineIndentMm : 0.0;
+                String body = buildLayoutBody(region, lines, alignment, effectiveIndentMm);
+                // При использовании явного \hspace*{...} в buildLayoutBody держим \parindent=0pt, чтобы не удваивать отступ
+                double indentSettingMm = 0.0;
+
                 sb.append(String.format(Locale.ROOT,
                         "    \\node[anchor=north west,inner sep=0pt,text width=%.2fmm,align=%s] at ([xshift=%.2fmm,yshift=-%.2fmm]current page.north west) {%n"
-                                + "      {\\setlength{\\parindent}{0pt}\\fontsize{%.1fpt}{%.1fpt}\\selectfont %s%s%s}%%%n"
+                                + "      {\\setlength{\\parindent}{%.2fmm}\\fontsize{%.1fpt}{%.1fpt}\\selectfont %s%s%s}%%%n"
                                 + "    };%n",
-                        effectiveW, tikzAlign, effectiveX, yMm, fontSizePt, lineHeightPt, trackingCmd, style, body));
+                        effectiveW, tikzAlign, effectiveX, yMm, indentSettingMm, fontSizePt, lineHeightPt, trackingCmd, style, body));
             }
         }
 
@@ -198,6 +193,137 @@ public final class LuaLaTeXGenerator {
         sb.append("}%\n");
         sb.append("\\null\\clearpage\n");
         return sb.toString();
+    }
+
+    private static String buildLayoutBody(
+            PageDocument.Region region,
+            List<String> lines,
+            LayoutProfile.TextAlign alignment,
+            double firstLineIndentMm
+    ) {
+        if (alignment == LayoutProfile.TextAlign.JUSTIFY) {
+            if (isStretchedWordBlock(lines)) {
+                StringBuilder body = new StringBuilder();
+                for (int i = 0; i < lines.size(); i++) {
+                    if (i > 0) body.append("\\\\");
+                    body.append(stretchWordToLineWidth(lines.get(i)));
+                }
+                return body.toString();
+            }
+
+            List<List<String>> paragraphs = splitIntoParagraphs(region, lines);
+            StringBuilder body = new StringBuilder();
+            for (int p = 0; p < paragraphs.size(); p++) {
+                List<String> paraLines = paragraphs.get(p);
+                if (p > 0) {
+                    body.append("\\par\n      ");
+                }
+                for (int i = 0; i < paraLines.size(); i++) {
+                    String line = paraLines.get(i).trim();
+                    boolean isFirstLine = (i == 0);
+                    boolean isLastLine = (i == paraLines.size() - 1);
+                    if (i > 0) {
+                        body.append("\\\\\n      ");
+                    }
+
+                    String escaped = escapeLatex(line);
+                    if (!isLastLine && endsWithHyphen(line)) {
+                        // Фиксируем перенос скана, не давая TeX переразбивать слово
+                        escaped = escaped + "\\nobreak";
+                    }
+
+                    String prefix = (isFirstLine && firstLineIndentMm > 0)
+                            ? String.format(Locale.ROOT, "\\hspace*{%.2fmm}", firstLineIndentMm)
+                            : "";
+
+                    if (!isLastLine) {
+                        if (isFirstLine && firstLineIndentMm > 0) {
+                            body.append(String.format(Locale.ROOT,
+                                    "\\makebox[\\linewidth][s]{%s\\makebox[\\dimexpr\\linewidth-%.2fmm\\relax][s]{%s}}",
+                                    prefix, firstLineIndentMm, escaped));
+                        } else {
+                            body.append("\\makebox[\\linewidth][s]{").append(escaped).append("}");
+                        }
+                    } else {
+                        body.append(prefix).append(escaped);
+                    }
+                }
+            }
+            body.append("\\par");
+            return body.toString();
+        }
+
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) body.append("\\\\");
+            body.append(escapeLatex(lines.get(i)));
+        }
+        return body.toString();
+    }
+
+    private static boolean isStretchedWordBlock(List<String> lines) {
+        if (lines.size() < 2) return false;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.indexOf(' ') >= 0 || trimmed.codePointCount(0, trimmed.length()) <= 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<List<String>> splitIntoParagraphs(PageDocument.Region region, List<String> lines) {
+        List<PageDocument.TextLine> textLines = region.getTextLines();
+        if (textLines.size() != lines.size() || lines.size() < 2) {
+            return List.of(lines);
+        }
+
+        List<Rectangle> boxes = new ArrayList<>(textLines.size());
+        for (PageDocument.TextLine tl : textLines) {
+            boxes.add(tl.getCoords().toBoundingBox());
+        }
+
+        double[] lefts = new double[boxes.size()];
+        double[] widths = new double[boxes.size()];
+        double[] heights = new double[boxes.size()];
+        for (int i = 0; i < boxes.size(); i++) {
+            Rectangle b = boxes.get(i);
+            lefts[i] = b.x;
+            widths[i] = b.width;
+            heights[i] = Math.max(1, b.height);
+        }
+
+        double baseLeft = percentileArr(lefts, 0.25);
+        double medianW = percentileArr(widths, 0.75);
+        double medianH = percentileArr(heights, 0.50);
+        double indentThreshold = Math.max(10.0, medianH * 0.65);
+
+        List<List<String>> paragraphs = new ArrayList<>();
+        List<String> current = new ArrayList<>();
+        current.add(lines.get(0));
+
+        for (int i = 1; i < lines.size(); i++) {
+            double leftDelta = lefts[i] - baseLeft;
+            boolean indentedStart = leftDelta >= indentThreshold;
+            boolean prevWasShortEnd = widths[i - 1] < medianW * 0.78 && !endsWithHyphen(lines.get(i - 1));
+            boolean bigVerticalGap = (boxes.get(i).y - (boxes.get(i - 1).y + boxes.get(i - 1).height)) > medianH * 0.75;
+
+            if (indentedStart || (prevWasShortEnd && bigVerticalGap)) {
+                paragraphs.add(current);
+                current = new ArrayList<>();
+            }
+            current.add(lines.get(i));
+        }
+        if (!current.isEmpty()) {
+            paragraphs.add(current);
+        }
+        return paragraphs;
+    }
+
+    private static boolean endsWithHyphen(String s) {
+        if (s == null || s.isEmpty()) return false;
+        char c = s.charAt(s.length() - 1);
+        return c == '-' || c == '\u2010';
     }
 
     // ------------------------------------------------------------------ BOOK
@@ -214,7 +340,6 @@ public final class LuaLaTeXGenerator {
             return sb.toString();
         }
 
-        // Обложка: стр. 1 с единственным ImageRegion
         if (entry.pageNum() == 1 && regions.size() == 1
                 && regions.get(0).getRegionType() == PageRegionType.IMAGE) {
             String imgFile = sanitizeAssetFileName(extractImageFile(regions.get(0).getCustomAttributes()));
@@ -586,6 +711,17 @@ public final class LuaLaTeXGenerator {
         double inner = (geom != null && geom.marginsMm() != null) ? geom.marginsMm().inner() : 16.0;
         double outer = (geom != null && geom.marginsMm() != null) ? geom.marginsMm().outer() : 20.0;
         return Math.max(10.0, trimW - inner - outer);
+    }
+
+    private static double percentileArr(double[] values, double p) {
+        double[] copy = Arrays.copyOf(values, values.length);
+        Arrays.sort(copy);
+        if (copy.length == 1) return copy[0];
+        double idx = p * (copy.length - 1);
+        int lo = (int) Math.floor(idx);
+        int hi = Math.min(copy.length - 1, lo + 1);
+        double frac = idx - lo;
+        return copy[lo] * (1.0 - frac) + copy[hi] * frac;
     }
 
     private static String sanitizeAssetFileName(String raw) {
