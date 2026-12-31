@@ -118,6 +118,60 @@ class LayoutAlignmentDetectorTest {
     }
 
     @Test
+    void detectsMultiParagraphBodyAsJustifyAndRendersInLayoutMode(@TempDir Path tmp) throws IOException {
+        PageDocument doc = new PageDocument();
+        doc.setImageWidth(1712);
+        doc.setImageHeight(2539);
+
+        PageDocument.Region body = region("r_body", 220, 800, 1280, 660, new int[][]{
+                {280, 800, 1220, 45},
+                {220, 855, 1280, 45},
+                {220, 910, 860, 45},
+                {280, 965, 1220, 45},
+                {220, 1020, 1280, 45},
+                {220, 1075, 1280, 45},
+                {220, 1130, 740, 45},
+                {280, 1185, 1220, 45},
+                {220, 1240, 1280, 45},
+                {220, 1295, 1280, 45},
+                {220, 1350, 1280, 45},
+                {220, 1405, 920, 45}
+        }, List.of(
+                "Судьба литературного содружества не-",
+                "обычна. Она трогает и волнует.",
+                "короткий конец.",
+                "Широкой известностью пользуются романы.",
+                "В новых исторических условиях авторы",
+                "возродили старый классический жанр",
+                "сатиры.",
+                "Мы называем прежде всего два романа,",
+                "потому что они действительно вершины",
+                "творчества Ильфа и Петрова. Но романы",
+                "возвышаются над целым массивом,",
+                "который составляют тексты."
+        ));
+        doc.getRegions().add(body);
+
+        LayoutAlignmentDetector.DetectedStyle detected = LayoutAlignmentDetector.detect(body, doc);
+        assertNotNull(detected);
+        assertEquals(LayoutProfile.TextAlign.JUSTIFY, detected.alignment());
+        assertEquals(LayoutProfile.AlignScope.PAGE, detected.alignScope());
+
+        LayoutAlignmentDetector.detectAndApply(doc);
+        LayoutProfile profile = ConfigLoader.loadProfile(Path.of("profiles"), "fiction-60x90-16");
+        BookConfig bookConfig = new BookConfig("Test", "Author", "ru", "fiction-60x90-16", null, null, 1, false, false, null);
+        Path outDir = tmp.resolve("tex");
+        new LuaLaTeXGenerator().generate(
+                bookConfig, profile,
+                List.of(new LuaLaTeXGenerator.PageEntry(9, doc)),
+                null, outDir, LayoutMode.LAYOUT
+        );
+
+        String tex = Files.readString(outDir.resolve("pages/page_0009.tex"));
+        assertTrue(tex.contains("text width=109.00mm,align=justify"), tex);
+    }
+
+    @Test
     void detectAndApplyPreservesExistingAttributes() {
         PageDocument doc = new PageDocument();
         doc.setImageWidth(1700);

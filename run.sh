@@ -24,3 +24,5 @@ java -jar $JAR patch -w $WORK -p 1-10
 java -jar $JAR build-tex -w $WORK --layout-mode LAYOUT --compile -p 1-10
 # или
 #java -jar $JAR build-tex -w $WORK --layout-mode BOOK --compile
+
+java -jar $JAR compare -w $WORK --scans-dir $WORK/01_images --pages 1-10 --dpi 200

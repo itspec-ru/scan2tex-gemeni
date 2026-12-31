@@ -139,10 +139,18 @@ public final class LuaLaTeXGenerator {
                 };
 
                 Double tracking = resolveTracking(region, profile, subType);
+                LayoutProfile.TextAlign fallbackAlign =
+                        (lines.size() >= 4 && wMm >= pageTextWidthMm(geom) * 0.78)
+                                ? LayoutProfile.TextAlign.JUSTIFY
+                                : LayoutProfile.TextAlign.LEFT;
                 LayoutProfile.TextAlign alignment = resolveAlignment(
-                        region, doc, profile, subType, LayoutProfile.TextAlign.LEFT);
+                        region, doc, profile, subType, fallbackAlign);
+                LayoutProfile.AlignScope fallbackScope =
+                        (alignment == LayoutProfile.TextAlign.JUSTIFY && lines.size() >= 4)
+                                ? LayoutProfile.AlignScope.PAGE
+                                : LayoutProfile.AlignScope.REGION;
                 LayoutProfile.AlignScope alignScope = resolveAlignScope(
-                        region, doc, profile, subType, LayoutProfile.AlignScope.REGION);
+                        region, doc, profile, subType, fallbackScope);
 
                 double effectiveX = xMm;
                 double effectiveW = wMm + 0.5;

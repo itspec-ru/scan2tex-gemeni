@@ -92,6 +92,11 @@ public final class LayoutAlignmentDetector {
         double tol = Math.max(8.0, medianH * 0.45);
 
         int n = lineBoxes.size();
+        double[] lefts = new double[n];
+        double[] rights = new double[n];
+        double[] centers = new double[n];
+        double[] widths = new double[n];
+
         double minLeft = Double.MAX_VALUE;
         double maxLeft = -Double.MAX_VALUE;
         double minRight = Double.MAX_VALUE;
@@ -101,10 +106,17 @@ public final class LayoutAlignmentDetector {
         double minWidth = Double.MAX_VALUE;
         double maxWidth = -Double.MAX_VALUE;
 
-        for (Rectangle lb : lineBoxes) {
+        for (int i = 0; i < n; i++) {
+            Rectangle lb = lineBoxes.get(i);
             double left = lb.x;
             double right = lb.x + lb.width;
             double center = lb.x + lb.width / 2.0;
+
+            lefts[i] = left;
+            rights[i] = right;
+            centers[i] = center;
+            widths[i] = lb.width;
+
             minLeft = Math.min(minLeft, left);
             maxLeft = Math.max(maxLeft, left);
             minRight = Math.min(minRight, right);
@@ -120,7 +132,7 @@ public final class LayoutAlignmentDetector {
         double centerSpread = maxCenter - minCenter;
         double widthSpread = maxWidth - minWidth;
 
-        // Проверка красной строки (первая строка сдвинута вправо, остальные выровнены по левому краю)
+        // Проверка красной строки для одиночного абзаца
         boolean hasFirstLineIndent = false;
         if (n >= 3) {
             double bodyMinLeft = Double.MAX_VALUE;
@@ -138,9 +150,23 @@ public final class LayoutAlignmentDetector {
             }
         }
 
-        boolean leftAligned = (leftSpread <= tol) || hasFirstLineIndent;
+        // Устойчивая к многоабзацным блокам оценка левого края (с красными строками)
+        double leftQ25 = percentileArr(lefts, 0.25);
+        int nearLeftCount = 0;
+        int indentedLeftCount = 0;
+        for (double left : lefts) {
+            double shift = left - leftQ25;
+            if (Math.abs(shift) <= tol) {
+                nearLeftCount++;
+            } else if (shift > tol && shift <= medianH * 5.0) {
+                indentedLeftCount++;
+            }
+        }
+        boolean multiParaLeftAligned = (nearLeftCount + indentedLeftCount) >= Math.ceil(n * 0.80)
+                && (maxLeft - leftQ25) <= medianH * 5.5;
+        boolean leftAligned = (leftSpread <= tol) || hasFirstLineIndent || multiParaLeftAligned;
 
-        // Разброс правых границ для строк 0..n-2 (без последней строки абзаца)
+        // Разброс правых границ для строк 0..n-2 (без последней строки)
         double bodyMinRight = Double.MAX_VALUE;
         double bodyMaxRight = -Double.MAX_VALUE;
         for (int i = 0; i < n - 1; i++) {
@@ -150,14 +176,35 @@ public final class LayoutAlignmentDetector {
         }
         double bodyRightSpread = bodyMaxRight - bodyMinRight;
 
+        // Устойчивая к коротким концовкам абзацев оценка правого края (JUSTIFY)
+        double rightQ85 = percentileArr(rights, 0.85);
+        int nearRightCount = 0;
+        for (double right : rights) {
+            if (right >= rightQ85 - tol) {
+                nearRightCount++;
+            }
+        }
+        boolean rightEdgeJustified = n >= 4
+                && nearRightCount >= Math.ceil(n * 0.55)
+                && (maxRight - rightQ85) <= tol * 2.5;
+
         boolean allRightAligned = rightSpread <= tol;
         boolean bodyRightAligned = (n >= 3 && bodyRightSpread <= tol)
-                || (n == 2 && allRightAligned);
+                || (n == 2 && allRightAligned)
+                || rightEdgeJustified;
+
+        // Проверка выравнивания по правому краю (эпиграфы, подписи):
+        // правый край плотный по большинству строк, левый край заметно рваный
+        double rightQ50 = percentileArr(rights, 0.50);
+        double rightQ75 = percentileArr(rights, 0.75);
+        boolean rightClustered = (maxRight - rightQ50) <= tol * 1.5
+                && (rightQ75 - minRight) > tol * 1.5;
 
         LayoutProfile.TextAlign alignment;
         if (leftAligned && (allRightAligned || bodyRightAligned)) {
             alignment = LayoutProfile.TextAlign.JUSTIFY;
-        } else if (allRightAligned && leftSpread > tol && !hasFirstLineIndent) {
+        } else if ((allRightAligned && leftSpread > tol && !hasFirstLineIndent)
+                || (rightClustered && !multiParaLeftAligned && !hasFirstLineIndent)) {
             alignment = LayoutProfile.TextAlign.RIGHT;
         } else if (centerSpread <= tol && widthSpread > tol) {
             alignment = LayoutProfile.TextAlign.CENTER;
@@ -225,5 +272,18 @@ public final class LayoutAlignmentDetector {
         }
         Arrays.sort(heights);
         return heights[heights.length / 2];
+    }
+
+    private static double percentileArr(double[] values, double p) {
+        double[] copy = Arrays.copyOf(values, values.length);
+        Arrays.sort(copy);
+        if (copy.length == 1) {
+            return copy[0];
+        }
+        double idx = p * (copy.length - 1);
+        int lo = (int) Math.floor(idx);
+        int hi = Math.min(copy.length - 1, lo + 1);
+        double frac = idx - lo;
+        return copy[lo] * (1.0 - frac) + copy[hi] * frac;
     }
 }
