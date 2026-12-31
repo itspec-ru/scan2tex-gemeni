@@ -158,6 +158,7 @@ public class TesseractOcrEngine implements AutoCloseable {
             }
         }
 
+        LayoutAlignmentDetector.detectAndApply(doc);
         PageXmlMapper.write(doc, outputXmlPath);
         double avgConf = confItems > 0 ? (confSum / confItems) * 100.0 : 0.0;
         return new OcrResult(pageNum, imageRegionCount, textRegionCount, lineCount, wordCount, glyphCount, avgConf);

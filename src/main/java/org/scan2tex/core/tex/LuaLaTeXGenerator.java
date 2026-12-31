@@ -2,6 +2,7 @@ package org.scan2tex.core.tex;
 
 import org.scan2tex.config.BookConfig;
 import org.scan2tex.config.LayoutProfile;
+import org.scan2tex.core.ocr.LayoutAlignmentDetector;
 import org.scan2tex.core.pagexml.PageDocument;
 import org.scan2tex.core.pagexml.PageRegionType;
 import org.scan2tex.core.pagexml.RegionAttributes;
@@ -139,9 +140,9 @@ public final class LuaLaTeXGenerator {
 
                 Double tracking = resolveTracking(region, profile, subType);
                 LayoutProfile.TextAlign alignment = resolveAlignment(
-                        region, profile, subType, LayoutProfile.TextAlign.LEFT);
+                        region, doc, profile, subType, LayoutProfile.TextAlign.LEFT);
                 LayoutProfile.AlignScope alignScope = resolveAlignScope(
-                        region, profile, subType, LayoutProfile.AlignScope.REGION);
+                        region, doc, profile, subType, LayoutProfile.AlignScope.REGION);
 
                 double effectiveX = xMm;
                 double effectiveW = wMm + 0.5;
@@ -257,11 +258,11 @@ public final class LuaLaTeXGenerator {
             } else if (!"footnote".equals(subType) && looksCentered(region, doc, lines)) {
                 alignment = LayoutProfile.TextAlign.CENTER;
             } else {
-                alignment = resolveAlignment(region, profile, subType, defaultBookAlign);
+                alignment = resolveAlignment(region, doc, profile, subType, defaultBookAlign);
             }
 
             LayoutProfile.AlignScope alignScope = resolveAlignScope(
-                    region, profile, subType, LayoutProfile.AlignScope.PAGE);
+                    region, doc, profile, subType, LayoutProfile.AlignScope.PAGE);
 
             String alignCmd = switch (alignment) {
                 case LEFT -> "\\raggedright ";
@@ -512,6 +513,7 @@ public final class LuaLaTeXGenerator {
 
     private static LayoutProfile.TextAlign resolveAlignment(
             PageDocument.Region region,
+            PageDocument doc,
             LayoutProfile profile,
             String subType,
             LayoutProfile.TextAlign fallback
@@ -523,11 +525,14 @@ public final class LuaLaTeXGenerator {
         if (profile != null && profile.typography() != null && profile.typography().alignment() != null) {
             return profile.typography().alignment();
         }
+        LayoutAlignmentDetector.DetectedStyle detected = LayoutAlignmentDetector.detect(region, doc);
+        if (detected != null && detected.alignment() != null) return detected.alignment();
         return fallback;
     }
 
     private static LayoutProfile.AlignScope resolveAlignScope(
             PageDocument.Region region,
+            PageDocument doc,
             LayoutProfile profile,
             String subType,
             LayoutProfile.AlignScope fallback
@@ -539,6 +544,8 @@ public final class LuaLaTeXGenerator {
         if (profile != null && profile.typography() != null && profile.typography().alignScope() != null) {
             return profile.typography().alignScope();
         }
+        LayoutAlignmentDetector.DetectedStyle detected = LayoutAlignmentDetector.detect(region, doc);
+        if (detected != null && detected.alignScope() != null) return detected.alignScope();
         return fallback;
     }
 
